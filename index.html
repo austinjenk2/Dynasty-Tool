@@ -17588,6 +17588,13 @@
         if (chosen.has(pid)) return;
         const p = playerDict[pid];
         if (!p || (eligible && !eligible.includes(p.position))) return;
+        // A player whose game has kicked off can no longer be moved into a
+        // lineup, so he cannot be the prediction for an empty slot. Left
+        // in, a manager who forgot a Sunday back -- or kept a slot open on
+        // purpose for Monday night -- was shown with that back "predicted"
+        // and credited his points. The slot is filled only from players
+        // still to play, and stays empty when there are none.
+        if (espnGameData && sbGameStartedForTeam(p.team, espnGameData)) return;
         const proj = sbProjectionFor(pid, projMap, league);
         if (proj != null && proj > bestProj) { bestProj = proj; best = pid; }
       });
