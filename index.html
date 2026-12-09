@@ -14091,6 +14091,10 @@
   }
 
   function goToSection(name) {
+    // A jump to another page takes you there, not to the same player card
+    // still open on top of it.
+    const pm = document.getElementById('playerModal');
+    if (pm) pm.hidden = true;
     deskShow(name, deskSectionForView[name]);
     window.scrollTo(0, 0);
   }
@@ -14150,6 +14154,11 @@
     })();
   }
   window.goToLeagueMatchup = goToLeagueMatchup;
+  // For the command bar and the advisor, which jump around the site from
+  // outside the nav.
+  window.goToSection = goToSection;
+  window.goToLeagueDetail = goToLeagueDetail;
+  window.DESK_SECTIONS = DESK_SECTIONS;
 
   // Open one NFL game on GameCast. The ESPN event id is the only thing
   // GameCast keys a game on, so callers pass that rather than team codes.
@@ -38130,6 +38139,16 @@
     $('tbPlayerSearch').addEventListener('input', (ev) => searchPlayer(ev.target.value));
     document.addEventListener('desk:view', (ev) => { if (ev.detail === 'builder') open(); });
     window.renderTradeBuilder = open;
+    // Load a trade into the builder from outside it (the advisor's
+    // load_trade tool): your side, the other team, and the players each way.
+    window.tbLoadTrade = (leagueId, partnerRosterId, giveIds, getIds) => {
+      st.leagueId = String(leagueId);
+      st.partnerId = Number(partnerRosterId);
+      st.targetId = null;
+      st.send = new Set((giveIds || []).map(String));
+      st.get = new Set((getIds || []).map(String));
+      if (window.goToSection) window.goToSection('builder'); else open();
+    };
   })();
 
   // ---- Movers: value change across your portfolio ---------------------
@@ -39604,10 +39623,69 @@
       return out;
     }
 
+    // ---- Driving the app ------------------------------------------------
+    // The advisor can do more than answer: it can put the right screen in
+    // front of you. These tools change what the page shows and nothing
+    // else -- no roster, lineup or league is ever modified.
+    function agentPageList() {
+      const seen = new Set(), out = [];
+      (window.DESK_SECTIONS || []).forEach(sec => sec.pages.forEach(p => {
+        if (seen.has(p.view)) return;
+        seen.add(p.view);
+        out.push({ page: p.view, name: p.label, section: sec.label });
+      }));
+      return out;
+    }
+    async function toolOpenPage(input) {
+      const pages = agentPageList();
+      const want = String(input.page || '').toLowerCase();
+      const hit = pages.find(p => p.page === want) || pages.find(p => p.name.toLowerCase() === want);
+      if (!hit) return { error: 'No such page. Pages: ' + pages.map(p => p.page + ' (' + p.name + ')').join(', ') };
+      window.goToSection(hit.page);
+      return { opened: hit.name, section: hit.section };
+    }
+    async function toolOpenPlayer(input) {
+      const dict = await window.sleeperGetPlayerDict();
+      const p = dict && dict[String(input.player_id)];
+      if (!p) return { error: 'Unknown player id. Resolve the name with search_players first.' };
+      if (typeof window.openPlayerModalForId !== 'function') return { error: 'Player card unavailable.' };
+      window.openPlayerModalForId(String(input.player_id), agentPlayerName(p), p.team, p.position);
+      return { opened: agentPlayerName(p) };
+    }
+    async function toolOpenLeague(input) {
+      const entry = agentEntry(input.league_id);
+      if (!entry) return { error: 'No Sleeper league loaded.' };
+      if (input.view === 'matchup' && typeof window.goToLeagueMatchup === 'function') {
+        window.goToLeagueMatchup(entry.league.league_id);
+        return { opened: entry.league.name + ' matchup' };
+      }
+      window.goToLeagueDetail(entry.league.name);
+      return { opened: entry.league.name };
+    }
+    async function toolLoadTrade(input) {
+      const entry = agentEntry(input.league_id);
+      if (!entry) return { error: 'No Sleeper league loaded.' };
+      if (typeof window.tbLoadTrade !== 'function') return { error: 'Trade Builder unavailable.' };
+      const give = (input.give || []).map(String), get = (input.get || []).map(String);
+      const rosters = entry.allRosters || [];
+      const me = entry.roster.roster_id;
+      const mine = rosters.find(r => r.roster_id === me);
+      const notMine = give.filter(id => !(mine && (mine.players || []).includes(id)));
+      if (notMine.length) return { error: 'Not on your roster: ' + notMine.join(', ') };
+      const partner = rosters.find(r => r.roster_id !== me && get.length && get.every(id => (r.players || []).includes(id)));
+      if (!partner) return { error: 'The players you would receive are not all on one other roster.' };
+      window.tbLoadTrade(entry.league.league_id, partner.roster_id, give, get);
+      return { opened: 'Trade Builder', league: entry.league.name, partner: agentTeamName(entry, partner.roster_id) };
+    }
+
     const AGENT_TOOLS = {
       get_team_context: toolTeamContext,
       search_players: toolSearchPlayers,
       evaluate_trade: toolEvaluateTrade,
+      open_page: toolOpenPage,
+      open_player: toolOpenPlayer,
+      open_league: toolOpenLeague,
+      load_trade: toolLoadTrade,
     };
     async function agentRunTool(name, input) {
       const fn = AGENT_TOOLS[name];
@@ -39721,6 +39799,10 @@
       get_team_context: 'Reading your team…',
       search_players: 'Looking up players…',
       evaluate_trade: 'Simulating the season with the trade…',
+      open_page: 'Opening the page…',
+      open_player: 'Opening the player…',
+      open_league: 'Opening the league…',
+      load_trade: 'Loading the trade into the Trade Builder…',
     };
     function agentEsc(s) {
       return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39787,6 +39869,13 @@
         if (!panel.hidden) { fillLeagues(); input.focus(); }
       });
       panel.querySelector('.adv-close').addEventListener('click', () => { panel.hidden = true; });
+      // The command bar hands a question straight to the advisor.
+      window.deskAskAdvisor = (text) => {
+        panel.hidden = false;
+        fillLeagues();
+        input.value = text;
+        panel.querySelector('#advForm').requestSubmit();
+      };
       panel.querySelector('#advForm').addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const text = input.value.trim();
@@ -39815,6 +39904,186 @@
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', agentMount);
     else agentMount();
+  })();
+
+  // ---- Command bar ------------------------------------------------------
+  // One box for everything: ⌘K / Ctrl+K (or "/" when you are not typing)
+  // opens it, and it finds pages, your leagues and players as you type.
+  // Whatever it can't match goes to the advisor as a question, so the same
+  // box is both the site's navigation and the way to ask about your team.
+  (function initCommandBar() {
+    const css = document.createElement('style');
+    css.textContent = `
+      .cmdk-back { position: fixed; inset: 0; z-index: 10000; background: rgba(15, 22, 32, .45);
+        display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+      .cmdk-back[hidden] { display: none; }
+      .cmdk { width: min(640px, calc(100vw - 32px)); background: var(--surface); color: var(--ink);
+        border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 50px rgba(10, 20, 35, .35); overflow: hidden; }
+      .cmdk-input { width: 100%; box-sizing: border-box; border: 0; border-bottom: 1px solid var(--border);
+        background: transparent; color: var(--ink); font: inherit; font-size: 16px; padding: 16px 18px; outline: none; }
+      .cmdk-list { max-height: 52vh; overflow-y: auto; padding: 6px; }
+      .cmdk-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; cursor: pointer; }
+      .cmdk-item.is-on { background: var(--bg); }
+      .cmdk-kind { flex: 0 0 64px; font-size: 10px; font-weight: 800; letter-spacing: .6px; color: var(--faint); text-transform: uppercase; }
+      .cmdk-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+      .cmdk-sub { color: var(--muted); font-size: 12px; white-space: nowrap; }
+      .cmdk-item.is-ask .cmdk-label { color: var(--navy); }
+      .cmdk-foot { display: flex; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--border-soft);
+        font-size: 11px; color: var(--faint); }
+      .cmdk-foot kbd { font: inherit; font-weight: 700; color: var(--muted); }
+      .cmdk-hint { font-size: 11.5px; font-weight: 600; color: inherit; opacity: .75; border: 1px solid currentColor;
+        border-radius: 6px; padding: 4px 10px; margin-left: auto; cursor: pointer; white-space: nowrap; background: transparent; }
+      .cmdk-hint:hover { opacity: 1; }
+      @media (max-width: 760px) { .cmdk-hint { display: none; } }
+    `;
+    document.head.appendChild(css);
+
+    const back = document.createElement('div');
+    back.className = 'cmdk-back';
+    back.hidden = true;
+    back.innerHTML = `<div class="cmdk" role="dialog" aria-label="Search">
+        <input class="cmdk-input" placeholder="Search players, leagues, pages — or ask the Desk anything" autocomplete="off" spellcheck="false">
+        <div class="cmdk-list" role="listbox"></div>
+        <div class="cmdk-foot"><span><kbd>↑↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>esc</kbd> close</span></div>
+      </div>`;
+    document.body.appendChild(back);
+    const input = back.querySelector('.cmdk-input');
+    const list = back.querySelector('.cmdk-list');
+    const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform || '');
+
+    // A small "⌘K" chip in the nav, so the bar can be found by clicking too.
+    const nav = document.querySelector('.site-nav');
+    if (nav) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'cmdk-hint';
+      chip.textContent = (isMac ? '⌘' : 'Ctrl ') + 'K  Search';
+      chip.addEventListener('click', () => open());
+      nav.appendChild(chip);
+    }
+
+    // Players are indexed once, on first open: everyone on one of your
+    // rosters or on The Board, which is who anyone ever looks up.
+    let playerIndex = null, indexStamp = '';
+    function buildPlayerIndex() {
+      const dict = window.__sleeperPlayerDict;
+      if (!dict) return null;
+      const owned = new Map();
+      Object.values(window.sleeperLeagueData || {}).forEach(e => (e.roster && e.roster.players || []).forEach(id => owned.set(id, (owned.get(id) || 0) + 1)));
+      const out = [];
+      Object.keys(dict).forEach(id => {
+        const p = dict[id];
+        if (!p || !['QB', 'RB', 'WR', 'TE', 'K'].includes(p.position)) return;
+        const name = p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ');
+        if (!name) return;
+        const value = typeof ppValueForPlayerId === 'function' ? (ppValueForPlayerId(id, dict) || 0) : 0;
+        if (!owned.has(id) && !(value > 0) && !p.team) return;
+        out.push({ id, name, key: name.toLowerCase(), pos: p.position, team: p.team || 'FA', shares: owned.get(id) || 0, value });
+      });
+      return out;
+    }
+
+    function score(key, q) {
+      if (key === q) return 100;
+      if (key.startsWith(q)) return 80;
+      if (key.split(/[\s.'-]+/).some(w => w.startsWith(q))) return 60;
+      if (key.includes(q)) return 30;
+      return 0;
+    }
+
+    let items = [], on = 0;
+    function results(q) {
+      const out = [];
+      const ql = q.trim().toLowerCase();
+      (window.DESK_SECTIONS || []).forEach(sec => sec.pages.forEach(p => {
+        const s = ql ? Math.max(score(p.label.toLowerCase(), ql), score(sec.label.toLowerCase(), ql) - 20) : 1;
+        if (s > 0) out.push({ kind: 'Page', label: p.label, sub: sec.label, s: s + 5, run: () => window.goToSection(p.view) });
+      }));
+      if (!ql) return dedupe(out).slice(0, 9);
+      Object.values(window.sleeperLeagueData || {}).forEach(e => {
+        if (!e.league) return;
+        const s = score(e.league.name.toLowerCase(), ql);
+        if (s > 0) out.push({ kind: 'League', label: e.league.name, sub: e.week ? 'Week ' + e.week : '', s: s + 3, run: () => window.goToLeagueDetail(e.league.name) });
+      });
+      if (ql.length >= 2) {
+        if (!playerIndex) playerIndex = buildPlayerIndex();
+        (playerIndex || []).forEach(p => {
+          const s = score(p.key, ql);
+          // Your own players and valuable ones first among equal matches.
+          if (s > 0) out.push({ kind: 'Player', label: p.name, sub: `${p.pos} · ${p.team}${p.shares ? ' · on ' + p.shares + ' of your teams' : ''}`,
+            s: s + Math.min(8, p.shares * 2) + Math.min(6, p.value * 2),
+            run: () => window.openPlayerModalForId && window.openPlayerModalForId(p.id, p.name, p.team, p.pos) });
+        });
+      }
+      return dedupe(out).sort((a, b) => b.s - a.s).slice(0, 8);
+    }
+    function dedupe(list) {
+      const seen = new Set();
+      return list.filter(x => { const k = x.kind + x.label; if (seen.has(k)) return false; seen.add(k); return true; });
+    }
+
+    function render() {
+      const q = input.value;
+      items = results(q);
+      // Anything typed can always go to the advisor; when nothing else
+      // matches it is the top row, so Enter asks it.
+      if (q.trim()) {
+        const ask = { kind: 'Ask', label: 'Ask the Desk: ' + q.trim(), sub: '', ask: true,
+          run: () => window.deskAskAdvisor && window.deskAskAdvisor(q.trim()) };
+        const looksLikeQuestion = /\?$|^(who|what|should|how|which|why|is|are|can|do|does|find|show|trade|start|sit)\b/i.test(q.trim()) || q.trim().split(/\s+/).length >= 4;
+        if (!items.length || looksLikeQuestion) items.unshift(ask); else items.push(ask);
+      }
+      on = Math.min(on, Math.max(0, items.length - 1));
+      list.innerHTML = items.map((it, i) =>
+        `<div class="cmdk-item${i === on ? ' is-on' : ''}${it.ask ? ' is-ask' : ''}" data-i="${i}" role="option">`
+        + `<span class="cmdk-kind">${esc(it.kind)}</span><span class="cmdk-label">${esc(it.label)}</span>`
+        + `<span class="cmdk-sub">${esc(it.sub || '')}</span></div>`).join('')
+        || '<div class="cmdk-item"><span class="cmdk-label" style="color:var(--faint)">Type to search</span></div>';
+    }
+    function choose(i) {
+      const it = items[i];
+      if (!it) return;
+      close();
+      try { it.run(); } catch (e) { console.warn('Command bar:', e); }
+    }
+
+    function open() {
+      // The front door is a full-screen chooser; the bar works behind it,
+      // so get it out of the way first.
+      const chooser = document.getElementById('modeChooser');
+      if (chooser && !chooser.hidden) { const all = document.getElementById('mcShowAll'); if (all) all.click(); }
+      // Rebuilt only when the data under it has changed (a sync, a new
+      // player list), not on every open.
+      const stamp = Object.keys(window.sleeperLeagueData || {}).length + ':' + (window.__sleeperPlayerDict ? Object.keys(window.__sleeperPlayerDict).length : 0);
+      if (stamp !== indexStamp) { playerIndex = null; indexStamp = stamp; }
+      back.hidden = false;
+      input.value = '';
+      on = 0;
+      render();
+      input.focus();
+    }
+    function close() { back.hidden = true; }
+    window.deskCommandBar = open;
+
+    input.addEventListener('input', () => { on = 0; render(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); on = Math.min(items.length - 1, on + 1); render(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); on = Math.max(0, on - 1); render(); }
+      else if (e.key === 'Enter') { e.preventDefault(); choose(on); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+    list.addEventListener('mousemove', (e) => {
+      const row = e.target.closest('[data-i]');
+      if (row && Number(row.dataset.i) !== on) { on = Number(row.dataset.i); render(); }
+    });
+    list.addEventListener('click', (e) => { const row = e.target.closest('[data-i]'); if (row) choose(Number(row.dataset.i)); });
+    back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+    document.addEventListener('keydown', (e) => {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); back.hidden ? open() : close(); }
+      else if (e.key === '/' && !typing && back.hidden) { e.preventDefault(); open(); }
+    });
   })();
 
 </script>
