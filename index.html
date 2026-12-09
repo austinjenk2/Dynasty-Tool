@@ -27711,7 +27711,12 @@
       // Weeks still to be played, which is what an injury has to be priced
       // against: missing one of eleven is not missing one of two.
       const weeksLeftForInjury = Math.max(1, played.filter(p => !p).length);
-      rosters.forEach(r => {
+      // One team per turn: building every team's best lineup for every week
+      // left is the slowest part of the setup, and in one block it held the
+      // page frozen before the advisor's answer or a sync could even draw.
+      for (const r of rosters) {
+        await ppYield();
+        (r => {
         // IR and taxi players cannot be started, so they are not part of
         // any lineup this roster could field. See sbStartablePlayers.
         const startable = sbStartablePlayers(r);
@@ -27755,7 +27760,8 @@
           ? weekProjMaps[remainingWeekNumbers[remainingWeekNumbers.length - 1]] : null;
         const risk = ppDepthRisk(startable, league, depthWeek);
         if (risk != null) depthById[r.roster_id] = risk;
-      });
+      })(r);
+      }
       if (optCount === rosters.length && optSum > 0) {
         const optMean = optSum / optCount;
         const realism = leagueMean / optMean;
@@ -39884,6 +39890,9 @@
         add('is-me', agentEsc(text));
         const pending = add('is-bot is-pending', 'Thinking…');
         agentBusy = true;
+        // Let the browser draw the question and "Thinking…" before any of
+        // the work starts, so pressing Enter answers at once.
+        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
         try {
           const r = await agentAsk(text, (name) => { pending.textContent = AGENT_STEP_LABEL[name] || 'Working…'; });
           pending.classList.remove('is-pending');
