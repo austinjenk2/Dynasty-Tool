@@ -28210,7 +28210,7 @@
   // through for callers that need the answer now (What If); the background
   // rebuild drives it with ppRunSimsAsync, which hands the browser back
   // between batches. Same seasons, same order, same numbers either way.
-  const PP_SIM_YIELD_EVERY = 500;
+  const PP_SIM_YIELD_EVERY = 200;
   // Hands the browser back for a moment, keeping this run's place in the
   // shared random stream so nothing that rolls dice meanwhile changes it.
   async function ppYield() {
@@ -40054,7 +40054,11 @@
       const it = items[i];
       if (!it) return;
       close();
-      try { it.run(); } catch (e) { console.warn('Command bar:', e); }
+      // The bar disappears on this frame; the page it opens is drawn on the
+      // next, so the click itself answers at once.
+      requestAnimationFrame(() => setTimeout(() => {
+        try { it.run(); } catch (e) { console.warn('Command bar:', e); }
+      }, 0));
     }
 
     function open() {
