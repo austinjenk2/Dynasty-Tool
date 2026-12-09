@@ -17970,7 +17970,44 @@
   }
   window.renderRosterValueRanks = renderRosterValueRanks;
 
+  // Same-moment memo for the per-matchup figures that the luck, rooting and
+  // slate code ask for over and over: one league's matchup card prices your
+  // side against every other team, which recomputed YOUR projection and
+  // spread eleven times. Answers are kept only until the current task ends
+  // (the next timer tick clears them), so a sync or a new score in between
+  // can never be served a stale number.
+  let sbMemoGen = 0, sbMemoArmed = false;
+  function sbMemoGeneration() {
+    if (!sbMemoArmed) {
+      sbMemoArmed = true;
+      setTimeout(() => { sbMemoGen++; sbMemoArmed = false; }, 0);
+    }
+    return sbMemoGen;
+  }
+  function sbMemoized(cache, matchup, projMap, league, espnGameData, week, compute) {
+    if (!matchup || typeof matchup !== 'object') return compute();
+    const gen = sbMemoGeneration();
+    const hit = cache.get(matchup);
+    if (hit && hit.gen === gen && hit.projMap === projMap && hit.league === league
+      && hit.espn === espnGameData && hit.week === week
+      && hit.pts === matchup.players_points && hit.st === matchup.starters
+      && hit.pl === matchup.players) return hit.value;
+    const value = compute();
+    cache.set(matchup, { gen, projMap, league, espn: espnGameData, week,
+      pts: matchup.players_points, st: matchup.starters, pl: matchup.players, value });
+    return value;
+  }
+  const sbProjTotalMemo = new WeakMap(), sbRemainingVarMemo = new WeakMap();
   function sbMatchupProjectedTotal(matchup, projMap, league, espnGameData, week) {
+    return sbMemoized(sbProjTotalMemo, matchup, projMap, league, espnGameData, week,
+      () => sbMatchupProjectedTotalRaw(matchup, projMap, league, espnGameData, week));
+  }
+  function sbStartersRemainingVar(matchup, projMap, league, espnGameData, week) {
+    return sbMemoized(sbRemainingVarMemo, matchup, projMap, league, espnGameData, week,
+      () => sbStartersRemainingVarRaw(matchup, projMap, league, espnGameData, week));
+  }
+
+  function sbMatchupProjectedTotalRaw(matchup, projMap, league, espnGameData, week) {
     if (!matchup) return 0;
     // The projection asks a different question than the card's lineup does.
     // The lineup shows who is scoring RIGHT NOW; this asks who will finish
@@ -18435,7 +18472,7 @@
   // Variance still to come from one side's starters. A player who has
   // finished contributes nothing: his points are on the board and can no
   // longer swing anything.
-  function sbStartersRemainingVar(matchup, projMap, league, espnGameData, week) {
+  function sbStartersRemainingVarRaw(matchup, projMap, league, espnGameData, week) {
     if (!matchup) return 0;
     // Matched to the projection above: the spread is the uncertainty around
     // the lineup that projection describes.
@@ -18630,12 +18667,30 @@
     } catch (err) { /* private mode / blocked storage -- nothing to migrate */ }
   })();
 
+  // Held in memory, read from storage once. This is asked for every player
+  // in every league each time a projected score is worked out, and it used
+  // to parse the whole stored history on every call -- and re-serialise
+  // and rewrite all of it for every player whose game had not started,
+  // changed or not. On a full account that was the single biggest cost on
+  // the page, ahead of the season simulation. Writes are now made only
+  // when a value actually changes, and batched.
+  let origProjMem = null, origProjTimer = null;
   function origProjStore() {
-    try { return JSON.parse(localStorage.getItem(ORIG_PROJ_KEY) || '{}'); } catch (err) { return {}; }
+    if (origProjMem) return origProjMem;
+    try { origProjMem = JSON.parse(localStorage.getItem(ORIG_PROJ_KEY) || '{}') || {}; } catch (err) { origProjMem = {}; }
+    return origProjMem;
   }
-  function saveOrigProjStore(store) {
-    try { localStorage.setItem(ORIG_PROJ_KEY, JSON.stringify(store)); } catch (err) {}
+  function flushOrigProjStore() {
+    if (origProjTimer) { clearTimeout(origProjTimer); origProjTimer = null; }
+    if (!origProjMem) return;
+    try { localStorage.setItem(ORIG_PROJ_KEY, JSON.stringify(origProjMem)); } catch (err) {}
   }
+  function saveOrigProjStore() {
+    if (!origProjTimer) origProjTimer = setTimeout(flushOrigProjStore, 3000);
+  }
+  // Closing or backgrounding the tab writes anything still pending.
+  window.addEventListener('pagehide', flushOrigProjStore);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushOrigProjStore(); });
   // Before a player's real game kicks off, "started at" should keep
   // tracking the live projection (real news/injury designations can
   // legitimately move it during the week) instead of freezing on
@@ -18678,8 +18733,10 @@
       if (bucket[key] == null) return liveValue;
       return bucket[key];
     }
-    bucket[key] = liveValue;
-    saveOrigProjStore(store);
+    if (bucket[key] !== liveValue) {
+      bucket[key] = liveValue;
+      saveOrigProjStore();
+    }
     return liveValue;
   }
 
@@ -27253,25 +27310,31 @@
       pool.push({ pos: p.position, mu: Math.log(proj) - v / 2, sigma: Math.sqrt(v) });
     });
     if (pool.length < slots.length) return null;
-    const drawn = new Array(pool.length).fill(0);
-    const used = new Array(pool.length).fill(false);
+    const np = pool.length;
+    const drawn = new Float64Array(np);
+    const used = new Uint8Array(np);
+    // Who can fill which slot, worked out once per call instead of looked
+    // up per player per slot per draw. Same draws, same order, same answer.
+    const elig = slots.map(s => SB_SLOT_ELIGIBLE[s])
+      .filter(Boolean)
+      .map(e => Uint8Array.from(pool, x => e.includes(x.pos) ? 1 : 0));
+    const mus = Float64Array.from(pool, x => x.mu), sigmas = Float64Array.from(pool, x => x.sigma);
     let sum = 0, sumSq = 0;
     const n = runs || PP_BB_RUNS;
     for (let it = 0; it < n; it++) {
-      for (let i = 0; i < pool.length; i++) {
-        drawn[i] = Math.exp(pool[i].mu + pool[i].sigma * ppRandNormal());
-        used[i] = false;
+      for (let i = 0; i < np; i++) {
+        drawn[i] = Math.exp(mus[i] + sigmas[i] * ppRandNormal());
+        used[i] = 0;
       }
       let total = 0;
-      for (let s = 0; s < slots.length; s++) {
-        const eligible = SB_SLOT_ELIGIBLE[slots[s]];
-        if (!eligible) continue;
+      for (let s = 0; s < elig.length; s++) {
+        const ok = elig[s];
         let best = -1, bestV = -Infinity;
-        for (let i = 0; i < pool.length; i++) {
-          if (used[i] || !eligible.includes(pool[i].pos)) continue;
+        for (let i = 0; i < np; i++) {
+          if (used[i] || !ok[i]) continue;
           if (drawn[i] > bestV) { bestV = drawn[i]; best = i; }
         }
-        if (best >= 0) { used[best] = true; total += bestV; }
+        if (best >= 0) { used[best] = 1; total += bestV; }
       }
       sum += total; sumSq += total * total;
     }
@@ -27291,8 +27354,8 @@
       let sum = 0, count = 0;
       // A pass is about 11,000 simulated lineups; let the page breathe
       // between them rather than freezing through all eight.
-      if (pass) await ppYield();
       for (const r of rosters) {
+        await ppYield();
         const res = ppBestBallWeek(sbStartablePlayers(r), league, projMap, scale, PP_BB_FIT_RUNS);
         if (res && res.sd > 0) { sum += res.sd; count++; }
       }
@@ -27619,11 +27682,12 @@
     if (isBestBall && window.sbTeamOptimalProjection) {
       bbScale = await ppBestBallScale(rosters, league, bbWeekMap, leagueSd);
       if (bbScale != null) {
-        await ppYield();
-        rosters.forEach(r => {
+        // 4,000 lineups a team: one team per turn, so the page stays live.
+        for (const r of rosters) {
+          await ppYield();
           const res = ppBestBallWeek(sbStartablePlayers(r), league, bbWeekMap, bbScale);
           if (res && res.mean > 0) bbById[r.roster_id] = res;
-        });
+        }
         // All or nothing: a league where only some teams got the best ball
         // treatment would rank a simulated-maximum level against a
         // projected-lineup one, which is worse than using either.
