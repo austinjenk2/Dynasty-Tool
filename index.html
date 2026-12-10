@@ -40250,6 +40250,7 @@
       chip.type = 'button';
       chip.className = 'cmdk-hint';
       chip.textContent = (isMac ? '⌘' : 'Ctrl ') + 'K  Search';
+      chip.title = 'Press ? for keyboard shortcuts';
       chip.addEventListener('click', () => open());
       nav.appendChild(chip);
     }
@@ -40378,6 +40379,65 @@
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
       if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); back.hidden ? open() : close(); }
       else if (e.key === '/' && !typing && back.hidden) { e.preventDefault(); open(); }
+    });
+
+    // ---- Keyboard shortcuts --------------------------------------------
+    // The rest of the site without a mouse: 1-6 for the sections, [ and ]
+    // to step through a section's pages, ? for this list, Esc to close.
+    // Never while typing, never with a modifier held (those belong to the
+    // browser), and not while the command bar is open.
+    const help = document.createElement('div');
+    help.className = 'cmdk-back';
+    help.hidden = true;
+    const sections = () => (window.DESK_SECTIONS || []);
+    const keyRow = (k, what) => `<div class="cmdk-item"><span class="cmdk-kind" style="flex-basis:90px">${k}</span><span class="cmdk-label" style="font-weight:500">${what}</span></div>`;
+    function renderHelp() {
+      help.innerHTML = `<div class="cmdk" role="dialog" aria-label="Keyboard shortcuts">
+        <div class="cmdk-input" style="font-weight:700">Keyboard shortcuts</div>
+        <div class="cmdk-list">
+          ${keyRow(isMac ? '⌘K or /' : 'Ctrl K or /', 'Search players, leagues, pages, or ask the Desk')}
+          ${sections().map((s, i) => keyRow(String(i + 1), s.label)).join('')}
+          ${keyRow('[  ]', 'Previous / next page in this section')}
+          ${keyRow('?', 'This list')}
+          ${keyRow('Esc', 'Close whatever is open')}
+        </div>
+        <div class="cmdk-foot"><span><kbd>esc</kbd> close</span></div>
+      </div>`;
+    }
+    document.body.appendChild(help);
+    help.addEventListener('mousedown', (e) => { if (e.target === help) help.hidden = true; });
+
+    function stepPage(dir) {
+      const tabs = [...document.querySelectorAll('.subsection-bar:not([hidden]) .sub-tab')];
+      if (tabs.length < 2) return;
+      const at = tabs.findIndex(t => t.classList.contains('active'));
+      const next = tabs[(Math.max(0, at) + dir + tabs.length) % tabs.length];
+      if (next) next.click();
+    }
+    function closeTopmost() {
+      if (!help.hidden) { help.hidden = true; return true; }
+      const pm = document.getElementById('playerModal');
+      if (pm && !pm.hidden) { pm.hidden = true; return true; }
+      const adv = document.getElementById('deskAdvisor');
+      if (adv && !adv.hidden) { adv.hidden = true; return true; }
+      return false;
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || !back.hidden) return;
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
+      if (e.key === 'Escape') { if (closeTopmost()) e.preventDefault(); return; }
+      if (typing) return;
+      const chooser = document.getElementById('modeChooser');
+      if (chooser && !chooser.hidden) return;
+      if (e.key === '?') { e.preventDefault(); renderHelp(); help.hidden = !help.hidden; return; }
+      if (!help.hidden) return;
+      if (/^[1-9]$/.test(e.key)) {
+        const sec = sections()[Number(e.key) - 1];
+        const tab = sec && document.querySelector(`.section-tab[data-nav-section="${sec.id}"]`);
+        if (tab) { e.preventDefault(); tab.click(); window.scrollTo(0, 0); }
+        return;
+      }
+      if (e.key === '[' || e.key === ']') { e.preventDefault(); stepPage(e.key === ']' ? 1 : -1); }
     });
   })();
 
