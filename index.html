@@ -14057,12 +14057,26 @@
       ).join('');
   }
 
-  function deskShow(view, sectionId) {
+  // opts.defer (a click in the nav): highlight the tab now and show and
+  // draw the page on the next frame, so the click itself answers at once.
+  // Showing a page and running everything waiting on it took ~240ms in one
+  // go, which the browser counts against the click. A second click before
+  // the first page draws simply wins.
+  let deskShowToken = 0;
+  function deskShow(view, sectionId, opts) {
     deskOpenView = view;
     deskActiveSection = sectionId || deskSectionForView[view] || deskActiveSection;
     deskLastViewInSection[deskActiveSection] = view;
-    views.forEach(v => v.classList.toggle('is-active', v.dataset.view === view));
     deskRenderNav();
+    const token = ++deskShowToken;
+    if (opts && opts.defer) {
+      requestAnimationFrame(() => setTimeout(() => { if (token === deskShowToken) deskShowNow(view); }, 0));
+      return;
+    }
+    deskShowNow(view);
+  }
+  function deskShowNow(view) {
+    views.forEach(v => v.classList.toggle('is-active', v.dataset.view === view));
     deskFlushView(view);
     // Pages used to hang their "render me when my tab is clicked" logic off
     // the tab element itself. Tabs are rebuilt now, so they listen for this
@@ -14080,17 +14094,21 @@
       const sec = DESK_SECTIONS.find(x => x.id === tab.dataset.navSection);
       if (!sec) return;
       const last = deskLastViewInSection[sec.id];
-      deskShow((last && sec.pages.some(p => p.view === last)) ? last : sec.pages[0].view, sec.id);
+      deskShow((last && sec.pages.some(p => p.view === last)) ? last : sec.pages[0].view, sec.id, { defer: true });
     });
   }
   if (subsectionNav) {
     subsectionNav.addEventListener('click', (e) => {
       const tab = e.target.closest('[data-nav-view]');
-      if (tab) deskShow(tab.dataset.navView, deskActiveSection);
+      if (tab) deskShow(tab.dataset.navView, deskActiveSection, { defer: true });
     });
   }
 
   function goToSection(name) {
+    // A jump to another page takes you there, not to the same player card
+    // still open on top of it.
+    const pm = document.getElementById('playerModal');
+    if (pm) pm.hidden = true;
     deskShow(name, deskSectionForView[name]);
     window.scrollTo(0, 0);
   }
@@ -14150,6 +14168,11 @@
     })();
   }
   window.goToLeagueMatchup = goToLeagueMatchup;
+  // For the command bar and the advisor, which jump around the site from
+  // outside the nav.
+  window.goToSection = goToSection;
+  window.goToLeagueDetail = goToLeagueDetail;
+  window.DESK_SECTIONS = DESK_SECTIONS;
 
   // Open one NFL game on GameCast. The ESPN event id is the only thing
   // GameCast keys a game on, so callers pass that rather than team codes.
@@ -22020,6 +22043,188 @@
     // One sync at a time; a poll arriving mid-sync is dropped, since the
     // sync already in flight is fetching the same numbers it wanted.
     let syncInFlight = false;
+    // Bump when the shape of a saved sync changes; older copies are ignored.
+    const SNAPSHOT_VERSION = 1;
+
+    // ---- Drawing a sync ------------------------------------------------
+    // Turns one sync's downloads into window.sleeperLeagueData and every
+    // page. A real sync calls it with fresh data; opening the site calls it
+    // first with the copy saved last visit (fromCache), so the site appears
+    // at once and is then replaced by the real sync when that lands.
+    async function sbApplySleeperPayload(payload, fromCache) {
+        const saved = { userId: payload.userId };
+        const { leagues, week, season, rosters, allMatchups, allUsers, projections,
+          allTransactions, trendingAdds, allTradedPicks, allPrevRosters } = payload;
+        window.__sleeperAllLeagues = payload.allLeagues || leagues;
+        window.__sleeperLiveWeek = week;
+        if (fromCache && window.syncWeekDropdownsToLiveWeek) window.syncWeekDropdownsToLiveWeek(week);
+        window.__sleeperProjections = projections;
+        window.__sleeperTrendingAdds = trendingAdds;
+
+        const prevLeagueData = window.sleeperLeagueData || {};
+        window.sleeperLeagueData = {};
+        const rows = leagues.map((lg, i) => {
+          // rosters[i] is null only when this sync's fetch for this specific
+          // league failed -- reuse whatever rosters that league had last
+          // sync rather than treating the whole league as empty (which would
+          // make every real rostered player look like a free agent).
+          const prevEntry = prevLeagueData[lg.league_id];
+          const leagueRosters = rosters[i] || (prevEntry && prevEntry.allRosters) || [];
+          const ownedRoster = leagueRosters.find(r => r.owner_id === saved.userId);
+          const coOwnedRoster = !ownedRoster
+            ? leagueRosters.find(r => (r.co_owners || []).includes(saved.userId))
+            : null;
+          const isCoOwned = !ownedRoster && !!coOwnedRoster;
+          const myRoster = ownedRoster || coOwnedRoster || null;
+
+          const matchups = allMatchups[i] || [];
+          const myMatchup = myRoster ? matchups.find(m => m.roster_id === myRoster.roster_id) : null;
+          const oppMatchup = myMatchup
+            ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== myRoster.roster_id)
+            : null;
+          const oppRoster = oppMatchup ? leagueRosters.find(r => r.roster_id === oppMatchup.roster_id) : null;
+          const users = allUsers[i] || [];
+          const oppUser = oppRoster ? users.find(u => u.user_id === oppRoster.owner_id) : null;
+
+          const leagueTrades = (allTransactions[i] || []).filter(t => t && t.type === 'trade' && t.status === 'complete');
+          const myTrades = myRoster
+            ? leagueTrades.filter(t => (t.roster_ids || []).includes(myRoster.roster_id))
+            : [];
+
+          window.sleeperLeagueData[lg.league_id] = {
+            league: lg, roster: myRoster, isCoOwned, week, myMatchup, oppMatchup, oppUser,
+            allRosters: leagueRosters, users, trades: myTrades, allTrades: leagueTrades, allMatchups: matchups,
+            tradedPicks: allTradedPicks[i] || [],
+            prevSeasonRosters: allPrevRosters[i] || null,
+          };
+          return renderLeagueRow(lg, i, myRoster, isCoOwned, myMatchup, oppMatchup, oppUser);
+        });
+
+        // Did anything trade since last sync? Pick ownership is refetched
+        // on the next sync when it did, and left alone when it did not.
+        const tradeCount = Object.values(window.sleeperLeagueData)
+          .reduce((n, e) => n + ((e.allTrades && e.allTrades.length) || 0), 0);
+        window.__sleeperPicksStale = window.__sleeperLastTradeCount != null
+          && tradeCount !== window.__sleeperLastTradeCount;
+        window.__sleeperLastTradeCount = tradeCount;
+
+        // Draft data is cached per draft_id (not reset each sync) since a
+        // completed draft never changes -- only re-fetch drafts that are
+        // still pre_draft/drafting so an in-progress draft stays live.
+        window.__sleeperDraftCache = window.__sleeperDraftCache || {};
+        await Promise.all(leagues.map(async (lg) => {
+          const draftId = lg.draft_id;
+          const entry = window.sleeperLeagueData[lg.league_id];
+          if (!draftId || !entry) return;
+          const cached = window.__sleeperDraftCache[draftId];
+          if (cached && cached.draft && cached.draft.status === 'complete') {
+            entry.draftId = draftId;
+            return;
+          }
+          // The saved copy never waits on the network: a draft it does not
+          // already hold arrives with the real sync.
+          if (fromCache) {
+            if (cached) entry.draftId = draftId;
+            return;
+          }
+          try {
+            const [draft, picks] = await Promise.all([
+              sleeperFetch(`/draft/${draftId}`),
+              sleeperFetch(`/draft/${draftId}/picks`),
+            ]);
+            window.__sleeperDraftCache[draftId] = { draft, picks };
+            entry.draftId = draftId;
+          } catch (err) {
+            // Leave uncached -- Draft Room just skips this league's draft.
+          }
+        }));
+
+        leagueList.innerHTML = '';
+        rows.forEach(r => leagueList.appendChild(r));
+        reapplySort();
+
+        if (leagueCountChip) leagueCountChip.textContent = `${leagues.length} League${leagues.length === 1 ? '' : 's'}`;
+        if (fromCache) {
+          setSyncState('pending', 'Showing your last visit · syncing…');
+        } else {
+          lastSyncedAt = Date.now();
+          setSyncState('ok', 'Synced just now');
+        }
+        // Weekly Sweats builds window.__sleeperRootingRows, which other
+        // parts of the app read, so it runs now rather than from the queue.
+        // The chip is written by the Rooting Guide's recompute, which runs
+        // inside the call below -- but if that render bails for any reason
+        // the chip would sit blank with no explanation, so it is put into
+        // its idle state first and overwritten a moment later.
+        if (window.sbSetWeekSwing) window.sbSetWeekSwing(null);
+        if (window.renderRealRootingGuide) window.renderRealRootingGuide(window.__rgSelectedWeek || undefined);
+        // Everything else is a page repainting itself, so it goes through
+        // the queue: the page in front of you first, the rest in ~8ms
+        // slices with the browser free in between. See deskQueueRender.
+        const q = (key, view, fn) => deskQueueRender(key, view, fn);
+        q('exposures', 'exposures', () => window.renderRealExposures && window.renderRealExposures());
+        q('scoreboard', 'lineups', () => window.renderRealScoreboard && window.renderRealScoreboard());
+        // A week picked from the dropdown was fetched once and then left to
+        // go stale while the live week kept refreshing. Re-pull it on every
+        // sync so a past week picks up stat corrections and a future week
+        // picks up lineup changes, exactly as the live week does.
+        q('scoreboardWeek', 'lineups', () => window.refreshScoreboardWeekOverride && window.refreshScoreboardWeekOverride());
+        q('gamecast', 'gamecast', () => window.renderRealGameCast && window.renderRealGameCast());
+        q('trades', 'trades', () => window.renderRealTrades && window.renderRealTrades());
+        q('waiver', 'waiver', () => window.renderRealWaiverWire && window.renderRealWaiverWire());
+        q('draftRoom', 'draft', () => window.renderRealDraftRoom && window.renderRealDraftRoom());
+        q('myAdp', 'draft', () => window.renderRealMyAdp && window.renderRealMyAdp());
+        q('dashboard', 'dashboard', () => window.renderRealDashboard && window.renderRealDashboard());
+        q('notebook', 'settings', () => window.renderRealNotebook && window.renderRealNotebook());
+        q('schedule', 'dashboard', () => window.renderRealSchedule && window.renderRealSchedule(window.__scheduleSelectedWeek || undefined));
+        q('recordBook', 'records', () => window.renderRealRecordBook && window.renderRealRecordBook());
+        q('tanking', 'tanking', () => window.renderRealTankingTracker && window.renderRealTankingTracker());
+        q('rbMoney', 'settings', () => window.renderRecordBookMoneySettings && window.renderRecordBookMoneySettings());
+        q('blacklist', 'settings', () => renderLeagueBlacklistSettings());
+        q('contending', 'dashboard', () => window.renderContendingRanks && window.renderContendingRanks());
+        q('rosterTypes', 'dashboard', () => window.renderRosterTypeCategories && window.renderRosterTypeCategories());
+        q('rosterValue', 'dashboard', () => window.renderRosterValueRanks && window.renderRosterValueRanks());
+        // Pick values: every league's rest-of-season is simulated once per
+        // sync, off the render path entirely. Until it lands, everything
+        // that prices a pick falls back to the flat round value; when it
+        // does, the pages that show a pick value are asked to redraw with
+        // the real numbers.
+        if (window.ppBuildPickModels) {
+          window.ppBuildPickModels(() => {
+            if (window.renderRealTankingTracker) window.renderRealTankingTracker();
+            if (window.renderRealDashboard) window.renderRealDashboard();
+            if (window.renderRosterValueRanks) window.renderRosterValueRanks();
+            if (window.renderContendingRanks) window.renderContendingRanks();
+            if (window.refreshLeaguePlayoffOdds) window.refreshLeaguePlayoffOdds();
+            // Standings shows playoff and bye odds, so it redraws too when
+            // the simulation behind them lands -- but only if it is open.
+            if (window.ldstRender) window.ldstRender();
+          });
+        }
+        if (window.updateModeToggleBtn) window.updateModeToggleBtn();
+        if (leagueCountChip) {
+          const mode = getSiteMode();
+          leagueCountChip.title = mode && !getShowAllLeagues()
+            ? `Showing ${mode === 'dynasty' ? 'Dynasty' : 'Redraft'} leagues only`
+            : '';
+        }
+
+        // Warm the player dict for the empty-lineup-slot projection fill
+        // (sbEffectiveStarters) -- it's normally only fetched lazily when a
+        // League Detail/Exposures view needs it, but the Scoreboard/Leagues
+        // pages need it too now and are usually the first thing seen.
+        if (window.sleeperGetPlayerDict && !window.__sleeperPlayerDict) {
+          window.sleeperGetPlayerDict().then(() => {
+            if (window.renderRealScoreboard) window.renderRealScoreboard();
+            if (window.renderRealGameCast) window.renderRealGameCast();
+            if (window.renderRealDashboard) window.renderRealDashboard();
+            if (window.renderContendingRanks) window.renderContendingRanks();
+            if (window.renderRosterTypeCategories) window.renderRosterTypeCategories();
+            if (window.renderRosterValueRanks) window.renderRosterValueRanks();
+          }).catch(() => {});
+        }
+    }
+
     async function loadSleeperData() {
       const __syncT0 = performance.now();
       const saved = getSavedUser();
@@ -22138,161 +22343,16 @@
             return prevRosters;
           })),
         ]);
-        window.__sleeperProjections = projections;
-        window.__sleeperTrendingAdds = trendingAdds;
-
-        const prevLeagueData = window.sleeperLeagueData || {};
-        window.sleeperLeagueData = {};
-        const rows = leagues.map((lg, i) => {
-          // rosters[i] is null only when this sync's fetch for this specific
-          // league failed -- reuse whatever rosters that league had last
-          // sync rather than treating the whole league as empty (which would
-          // make every real rostered player look like a free agent).
-          const prevEntry = prevLeagueData[lg.league_id];
-          const leagueRosters = rosters[i] || (prevEntry && prevEntry.allRosters) || [];
-          const ownedRoster = leagueRosters.find(r => r.owner_id === saved.userId);
-          const coOwnedRoster = !ownedRoster
-            ? leagueRosters.find(r => (r.co_owners || []).includes(saved.userId))
-            : null;
-          const isCoOwned = !ownedRoster && !!coOwnedRoster;
-          const myRoster = ownedRoster || coOwnedRoster || null;
-
-          const matchups = allMatchups[i] || [];
-          const myMatchup = myRoster ? matchups.find(m => m.roster_id === myRoster.roster_id) : null;
-          const oppMatchup = myMatchup
-            ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== myRoster.roster_id)
-            : null;
-          const oppRoster = oppMatchup ? leagueRosters.find(r => r.roster_id === oppMatchup.roster_id) : null;
-          const users = allUsers[i] || [];
-          const oppUser = oppRoster ? users.find(u => u.user_id === oppRoster.owner_id) : null;
-
-          const leagueTrades = (allTransactions[i] || []).filter(t => t && t.type === 'trade' && t.status === 'complete');
-          const myTrades = myRoster
-            ? leagueTrades.filter(t => (t.roster_ids || []).includes(myRoster.roster_id))
-            : [];
-
-          window.sleeperLeagueData[lg.league_id] = {
-            league: lg, roster: myRoster, isCoOwned, week, myMatchup, oppMatchup, oppUser,
-            allRosters: leagueRosters, users, trades: myTrades, allTrades: leagueTrades, allMatchups: matchups,
-            tradedPicks: allTradedPicks[i] || [],
-            prevSeasonRosters: allPrevRosters[i] || null,
-          };
-          return renderLeagueRow(lg, i, myRoster, isCoOwned, myMatchup, oppMatchup, oppUser);
-        });
-
-        // Did anything trade since last sync? Pick ownership is refetched
-        // on the next sync when it did, and left alone when it did not.
-        const tradeCount = Object.values(window.sleeperLeagueData)
-          .reduce((n, e) => n + ((e.allTrades && e.allTrades.length) || 0), 0);
-        window.__sleeperPicksStale = window.__sleeperLastTradeCount != null
-          && tradeCount !== window.__sleeperLastTradeCount;
-        window.__sleeperLastTradeCount = tradeCount;
-
-        // Draft data is cached per draft_id (not reset each sync) since a
-        // completed draft never changes -- only re-fetch drafts that are
-        // still pre_draft/drafting so an in-progress draft stays live.
-        window.__sleeperDraftCache = window.__sleeperDraftCache || {};
-        await Promise.all(leagues.map(async (lg) => {
-          const draftId = lg.draft_id;
-          const entry = window.sleeperLeagueData[lg.league_id];
-          if (!draftId || !entry) return;
-          const cached = window.__sleeperDraftCache[draftId];
-          if (cached && cached.draft && cached.draft.status === 'complete') {
-            entry.draftId = draftId;
-            return;
-          }
-          try {
-            const [draft, picks] = await Promise.all([
-              sleeperFetch(`/draft/${draftId}`),
-              sleeperFetch(`/draft/${draftId}/picks`),
-            ]);
-            window.__sleeperDraftCache[draftId] = { draft, picks };
-            entry.draftId = draftId;
-          } catch (err) {
-            // Leave uncached -- Draft Room just skips this league's draft.
-          }
-        }));
-
-        leagueList.innerHTML = '';
-        rows.forEach(r => leagueList.appendChild(r));
-        reapplySort();
-
-        if (leagueCountChip) leagueCountChip.textContent = `${leagues.length} League${leagues.length === 1 ? '' : 's'}`;
-        lastSyncedAt = Date.now();
-        setSyncState('ok', 'Synced just now');
-        // Weekly Sweats builds window.__sleeperRootingRows, which other
-        // parts of the app read, so it runs now rather than from the queue.
-        // The chip is written by the Rooting Guide's recompute, which runs
-        // inside the call below -- but if that render bails for any reason
-        // the chip would sit blank with no explanation, so it is put into
-        // its idle state first and overwritten a moment later.
-        if (window.sbSetWeekSwing) window.sbSetWeekSwing(null);
-        if (window.renderRealRootingGuide) window.renderRealRootingGuide(window.__rgSelectedWeek || undefined);
-        // Everything else is a page repainting itself, so it goes through
-        // the queue: the page in front of you first, the rest in ~8ms
-        // slices with the browser free in between. See deskQueueRender.
-        const q = (key, view, fn) => deskQueueRender(key, view, fn);
-        q('exposures', 'exposures', () => window.renderRealExposures && window.renderRealExposures());
-        q('scoreboard', 'lineups', () => window.renderRealScoreboard && window.renderRealScoreboard());
-        // A week picked from the dropdown was fetched once and then left to
-        // go stale while the live week kept refreshing. Re-pull it on every
-        // sync so a past week picks up stat corrections and a future week
-        // picks up lineup changes, exactly as the live week does.
-        q('scoreboardWeek', 'lineups', () => window.refreshScoreboardWeekOverride && window.refreshScoreboardWeekOverride());
-        q('gamecast', 'gamecast', () => window.renderRealGameCast && window.renderRealGameCast());
-        q('trades', 'trades', () => window.renderRealTrades && window.renderRealTrades());
-        q('waiver', 'waiver', () => window.renderRealWaiverWire && window.renderRealWaiverWire());
-        q('draftRoom', 'draft', () => window.renderRealDraftRoom && window.renderRealDraftRoom());
-        q('myAdp', 'draft', () => window.renderRealMyAdp && window.renderRealMyAdp());
-        q('dashboard', 'dashboard', () => window.renderRealDashboard && window.renderRealDashboard());
-        q('notebook', 'settings', () => window.renderRealNotebook && window.renderRealNotebook());
-        q('schedule', 'dashboard', () => window.renderRealSchedule && window.renderRealSchedule(window.__scheduleSelectedWeek || undefined));
-        q('recordBook', 'records', () => window.renderRealRecordBook && window.renderRealRecordBook());
-        q('tanking', 'tanking', () => window.renderRealTankingTracker && window.renderRealTankingTracker());
-        q('rbMoney', 'settings', () => window.renderRecordBookMoneySettings && window.renderRecordBookMoneySettings());
-        q('blacklist', 'settings', () => renderLeagueBlacklistSettings());
-        q('contending', 'dashboard', () => window.renderContendingRanks && window.renderContendingRanks());
-        q('rosterTypes', 'dashboard', () => window.renderRosterTypeCategories && window.renderRosterTypeCategories());
-        q('rosterValue', 'dashboard', () => window.renderRosterValueRanks && window.renderRosterValueRanks());
-        // Pick values: every league's rest-of-season is simulated once per
-        // sync, off the render path entirely. Until it lands, everything
-        // that prices a pick falls back to the flat round value; when it
-        // does, the pages that show a pick value are asked to redraw with
-        // the real numbers.
-        if (window.ppBuildPickModels) {
-          window.ppBuildPickModels(() => {
-            if (window.renderRealTankingTracker) window.renderRealTankingTracker();
-            if (window.renderRealDashboard) window.renderRealDashboard();
-            if (window.renderRosterValueRanks) window.renderRosterValueRanks();
-            if (window.renderContendingRanks) window.renderContendingRanks();
-            if (window.refreshLeaguePlayoffOdds) window.refreshLeaguePlayoffOdds();
-            // Standings shows playoff and bye odds, so it redraws too when
-            // the simulation behind them lands -- but only if it is open.
-            if (window.ldstRender) window.ldstRender();
-          });
-        }
-        if (window.updateModeToggleBtn) window.updateModeToggleBtn();
-        if (leagueCountChip) {
-          const mode = getSiteMode();
-          leagueCountChip.title = mode && !getShowAllLeagues()
-            ? `Showing ${mode === 'dynasty' ? 'Dynasty' : 'Redraft'} leagues only`
-            : '';
-        }
-
-        // Warm the player dict for the empty-lineup-slot projection fill
-        // (sbEffectiveStarters) -- it's normally only fetched lazily when a
-        // League Detail/Exposures view needs it, but the Scoreboard/Leagues
-        // pages need it too now and are usually the first thing seen.
-        if (window.sleeperGetPlayerDict && !window.__sleeperPlayerDict) {
-          window.sleeperGetPlayerDict().then(() => {
-            if (window.renderRealScoreboard) window.renderRealScoreboard();
-            if (window.renderRealGameCast) window.renderRealGameCast();
-            if (window.renderRealDashboard) window.renderRealDashboard();
-            if (window.renderContendingRanks) window.renderContendingRanks();
-            if (window.renderRosterTypeCategories) window.renderRosterTypeCategories();
-            if (window.renderRosterValueRanks) window.renderRosterValueRanks();
-          }).catch(() => {});
-        }
+        // Everything downloaded, in one object: drawn by the same function
+        // whether it came from Sleeper just now or from the copy saved last
+        // visit, and saved for next time once it is drawn.
+        const payload = {
+          v: SNAPSHOT_VERSION, userId: saved.userId, at: Date.now(),
+          allLeagues: window.__sleeperAllLeagues, leagues, week, season,
+          rosters, allMatchups, allUsers, projections, allTransactions, trendingAdds, allTradedPicks, allPrevRosters,
+        };
+        await sbApplySleeperPayload(payload, false);
+        sbSaveSnapshot(payload);
       } catch (err) {
         setSyncState('error', "Couldn't sync — check your connection");
       } finally {
@@ -22375,12 +22435,16 @@
     const PLAYER_DB = 'dynastyToolCache';
     const PLAYER_STORE = 'players';
 
+    // Version 2 adds the snapshot store (the last sync, for instant loads)
+    // beside the player dictionary; both live in this one database.
+    const SNAPSHOT_STORE = 'snapshot';
     function playerDb() {
       return new Promise((resolve, reject) => {
         if (!window.indexedDB) return reject(new Error('no indexedDB'));
-        const req = indexedDB.open(PLAYER_DB, 1);
+        const req = indexedDB.open(PLAYER_DB, 2);
         req.onupgradeneeded = () => {
           if (!req.result.objectStoreNames.contains(PLAYER_STORE)) req.result.createObjectStore(PLAYER_STORE);
+          if (!req.result.objectStoreNames.contains(SNAPSHOT_STORE)) req.result.createObjectStore(SNAPSHOT_STORE);
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
@@ -22402,6 +22466,69 @@
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       }));
+    }
+
+    // ---- Instant loads: the last sync, saved for next visit --------------
+    // Every visit used to wait on dozens of Sleeper requests before anything
+    // appeared. The last successful sync is kept here and drawn the moment
+    // the site opens, through the same sbApplySleeperPayload a real sync
+    // uses, while the real sync runs; when that lands it replaces it. Kept
+    // per account and for a week at most -- older than that, the site just
+    // waits for Sleeper as before.
+    const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+    function sbSaveSnapshot(payload) {
+      // Saved after the page has drawn, so writing it never delays a sync.
+      const write = () => {
+        const record = Object.assign({}, payload, {
+          txCache: window.__sleeperTransactionsCache || {},
+          prevSeasonCache: window.__sleeperPrevSeasonCache || {},
+          draftCache: window.__sleeperDraftCache || {},
+        });
+        playerDb().then(db => {
+          const tx = db.transaction(SNAPSHOT_STORE, 'readwrite');
+          tx.objectStore(SNAPSHOT_STORE).put(record, 'last');
+        }).catch(() => { /* private mode, storage full: next visit just syncs */ });
+      };
+      if (window.requestIdleCallback) requestIdleCallback(write, { timeout: 4000 });
+      else setTimeout(write, 1000);
+    }
+    function sbReadSnapshot() {
+      return playerDb().then(db => new Promise((resolve) => {
+        const req = db.transaction(SNAPSHOT_STORE, 'readonly').objectStore(SNAPSHOT_STORE).get('last');
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      })).catch(() => null);
+    }
+    async function sbHydrateFromSnapshot() {
+      const saved = getSavedUser();
+      if (!saved) return false;
+      const snap = await sbReadSnapshot();
+      if (!snap || snap.v !== SNAPSHOT_VERSION || snap.userId !== saved.userId) return false;
+      if (!(Date.now() - snap.at < SNAPSHOT_MAX_AGE_MS)) return false;
+      // A real sync that already finished wins; the saved copy is only ever
+      // a stand-in for the first one.
+      if (lastSyncedAt) return false;
+      // Today's league filters, not the ones in force when it was saved.
+      const blacklist = getLeagueBlacklist();
+      const keep = (snap.leagues || []).map(lg => !blacklist.has(lg.league_id)
+        && (getShowAllLeagues() || sbLeagueMatchesMode(lg, getSiteMode())));
+      const pick = (arr) => (arr || []).filter((_, i) => keep[i]);
+      const payload = Object.assign({}, snap, {
+        leagues: pick(snap.leagues), rosters: pick(snap.rosters), allMatchups: pick(snap.allMatchups),
+        allUsers: pick(snap.allUsers), allTransactions: pick(snap.allTransactions),
+        allTradedPicks: pick(snap.allTradedPicks), allPrevRosters: pick(snap.allPrevRosters),
+      });
+      window.__sleeperTransactionsCache = Object.assign({}, snap.txCache || {}, window.__sleeperTransactionsCache || {});
+      window.__sleeperPrevSeasonCache = Object.assign({}, snap.prevSeasonCache || {}, window.__sleeperPrevSeasonCache || {});
+      window.__sleeperDraftCache = Object.assign({}, snap.draftCache || {}, window.__sleeperDraftCache || {});
+      try {
+        await sbApplySleeperPayload(payload, true);
+      } catch (err) {
+        console.warn('Saved data could not be drawn; waiting for Sleeper.', err);
+        return false;
+      }
+      if (typeof deskMark === 'function') deskMark('sync:fromSnapshot', 0);
+      return true;
     }
 
     // ---- Travis Hunter -------------------------------------------------
@@ -25567,6 +25694,9 @@
       // The chip names the account you own; the banner says who is being scouted.
       const own = getOwnUser();
       userChip.textContent = own ? own.username : saved.username;
+      // The copy saved last visit draws at once; the real sync starts at
+      // the same moment and replaces it when it lands.
+      sbHydrateFromSnapshot();
       loadSleeperData();
       startPolling();
     } else {
@@ -27702,7 +27832,12 @@
       // Weeks still to be played, which is what an injury has to be priced
       // against: missing one of eleven is not missing one of two.
       const weeksLeftForInjury = Math.max(1, played.filter(p => !p).length);
-      rosters.forEach(r => {
+      // One team per turn: building every team's best lineup for every week
+      // left is the slowest part of the setup, and in one block it held the
+      // page frozen before the advisor's answer or a sync could even draw.
+      for (const r of rosters) {
+        await ppYield();
+        (r => {
         // IR and taxi players cannot be started, so they are not part of
         // any lineup this roster could field. See sbStartablePlayers.
         const startable = sbStartablePlayers(r);
@@ -27746,7 +27881,8 @@
           ? weekProjMaps[remainingWeekNumbers[remainingWeekNumbers.length - 1]] : null;
         const risk = ppDepthRisk(startable, league, depthWeek);
         if (risk != null) depthById[r.roster_id] = risk;
-      });
+      })(r);
+      }
       if (optCount === rosters.length && optSum > 0) {
         const optMean = optSum / optCount;
         const realism = leagueMean / optMean;
@@ -28195,7 +28331,7 @@
   // through for callers that need the answer now (What If); the background
   // rebuild drives it with ppRunSimsAsync, which hands the browser back
   // between batches. Same seasons, same order, same numbers either way.
-  const PP_SIM_YIELD_EVERY = 500;
+  const PP_SIM_YIELD_EVERY = 200;
   // Hands the browser back for a moment, keeping this run's place in the
   // shared random stream so nothing that rolls dice meanwhile changes it.
   async function ppYield() {
@@ -38130,6 +38266,16 @@
     $('tbPlayerSearch').addEventListener('input', (ev) => searchPlayer(ev.target.value));
     document.addEventListener('desk:view', (ev) => { if (ev.detail === 'builder') open(); });
     window.renderTradeBuilder = open;
+    // Load a trade into the builder from outside it (the advisor's
+    // load_trade tool): your side, the other team, and the players each way.
+    window.tbLoadTrade = (leagueId, partnerRosterId, giveIds, getIds) => {
+      st.leagueId = String(leagueId);
+      st.partnerId = Number(partnerRosterId);
+      st.targetId = null;
+      st.send = new Set((giveIds || []).map(String));
+      st.get = new Set((getIds || []).map(String));
+      if (window.goToSection) window.goToSection('builder'); else open();
+    };
   })();
 
   // ---- Movers: value change across your portfolio ---------------------
@@ -39604,10 +39750,69 @@
       return out;
     }
 
+    // ---- Driving the app ------------------------------------------------
+    // The advisor can do more than answer: it can put the right screen in
+    // front of you. These tools change what the page shows and nothing
+    // else -- no roster, lineup or league is ever modified.
+    function agentPageList() {
+      const seen = new Set(), out = [];
+      (window.DESK_SECTIONS || []).forEach(sec => sec.pages.forEach(p => {
+        if (seen.has(p.view)) return;
+        seen.add(p.view);
+        out.push({ page: p.view, name: p.label, section: sec.label });
+      }));
+      return out;
+    }
+    async function toolOpenPage(input) {
+      const pages = agentPageList();
+      const want = String(input.page || '').toLowerCase();
+      const hit = pages.find(p => p.page === want) || pages.find(p => p.name.toLowerCase() === want);
+      if (!hit) return { error: 'No such page. Pages: ' + pages.map(p => p.page + ' (' + p.name + ')').join(', ') };
+      window.goToSection(hit.page);
+      return { opened: hit.name, section: hit.section };
+    }
+    async function toolOpenPlayer(input) {
+      const dict = await window.sleeperGetPlayerDict();
+      const p = dict && dict[String(input.player_id)];
+      if (!p) return { error: 'Unknown player id. Resolve the name with search_players first.' };
+      if (typeof window.openPlayerModalForId !== 'function') return { error: 'Player card unavailable.' };
+      window.openPlayerModalForId(String(input.player_id), agentPlayerName(p), p.team, p.position);
+      return { opened: agentPlayerName(p) };
+    }
+    async function toolOpenLeague(input) {
+      const entry = agentEntry(input.league_id);
+      if (!entry) return { error: 'No Sleeper league loaded.' };
+      if (input.view === 'matchup' && typeof window.goToLeagueMatchup === 'function') {
+        window.goToLeagueMatchup(entry.league.league_id);
+        return { opened: entry.league.name + ' matchup' };
+      }
+      window.goToLeagueDetail(entry.league.name);
+      return { opened: entry.league.name };
+    }
+    async function toolLoadTrade(input) {
+      const entry = agentEntry(input.league_id);
+      if (!entry) return { error: 'No Sleeper league loaded.' };
+      if (typeof window.tbLoadTrade !== 'function') return { error: 'Trade Builder unavailable.' };
+      const give = (input.give || []).map(String), get = (input.get || []).map(String);
+      const rosters = entry.allRosters || [];
+      const me = entry.roster.roster_id;
+      const mine = rosters.find(r => r.roster_id === me);
+      const notMine = give.filter(id => !(mine && (mine.players || []).includes(id)));
+      if (notMine.length) return { error: 'Not on your roster: ' + notMine.join(', ') };
+      const partner = rosters.find(r => r.roster_id !== me && get.length && get.every(id => (r.players || []).includes(id)));
+      if (!partner) return { error: 'The players you would receive are not all on one other roster.' };
+      window.tbLoadTrade(entry.league.league_id, partner.roster_id, give, get);
+      return { opened: 'Trade Builder', league: entry.league.name, partner: agentTeamName(entry, partner.roster_id) };
+    }
+
     const AGENT_TOOLS = {
       get_team_context: toolTeamContext,
       search_players: toolSearchPlayers,
       evaluate_trade: toolEvaluateTrade,
+      open_page: toolOpenPage,
+      open_player: toolOpenPlayer,
+      open_league: toolOpenLeague,
+      load_trade: toolLoadTrade,
     };
     async function agentRunTool(name, input) {
       const fn = AGENT_TOOLS[name];
@@ -39721,6 +39926,10 @@
       get_team_context: 'Reading your team…',
       search_players: 'Looking up players…',
       evaluate_trade: 'Simulating the season with the trade…',
+      open_page: 'Opening the page…',
+      open_player: 'Opening the player…',
+      open_league: 'Opening the league…',
+      load_trade: 'Loading the trade into the Trade Builder…',
     };
     function agentEsc(s) {
       return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39787,6 +39996,13 @@
         if (!panel.hidden) { fillLeagues(); input.focus(); }
       });
       panel.querySelector('.adv-close').addEventListener('click', () => { panel.hidden = true; });
+      // The command bar hands a question straight to the advisor.
+      window.deskAskAdvisor = (text) => {
+        panel.hidden = false;
+        fillLeagues();
+        input.value = text;
+        panel.querySelector('#advForm').requestSubmit();
+      };
       panel.querySelector('#advForm').addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const text = input.value.trim();
@@ -39795,6 +40011,9 @@
         add('is-me', agentEsc(text));
         const pending = add('is-bot is-pending', 'Thinking…');
         agentBusy = true;
+        // Let the browser draw the question and "Thinking…" before any of
+        // the work starts, so pressing Enter answers at once.
+        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
         try {
           const r = await agentAsk(text, (name) => { pending.textContent = AGENT_STEP_LABEL[name] || 'Working…'; });
           pending.classList.remove('is-pending');
@@ -39815,6 +40034,190 @@
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', agentMount);
     else agentMount();
+  })();
+
+  // ---- Command bar ------------------------------------------------------
+  // One box for everything: ⌘K / Ctrl+K (or "/" when you are not typing)
+  // opens it, and it finds pages, your leagues and players as you type.
+  // Whatever it can't match goes to the advisor as a question, so the same
+  // box is both the site's navigation and the way to ask about your team.
+  (function initCommandBar() {
+    const css = document.createElement('style');
+    css.textContent = `
+      .cmdk-back { position: fixed; inset: 0; z-index: 10000; background: rgba(15, 22, 32, .45);
+        display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+      .cmdk-back[hidden] { display: none; }
+      .cmdk { width: min(640px, calc(100vw - 32px)); background: var(--surface); color: var(--ink);
+        border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 50px rgba(10, 20, 35, .35); overflow: hidden; }
+      .cmdk-input { width: 100%; box-sizing: border-box; border: 0; border-bottom: 1px solid var(--border);
+        background: transparent; color: var(--ink); font: inherit; font-size: 16px; padding: 16px 18px; outline: none; }
+      .cmdk-list { max-height: 52vh; overflow-y: auto; padding: 6px; }
+      .cmdk-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; cursor: pointer; }
+      .cmdk-item.is-on { background: var(--bg); }
+      .cmdk-kind { flex: 0 0 64px; font-size: 10px; font-weight: 800; letter-spacing: .6px; color: var(--faint); text-transform: uppercase; }
+      .cmdk-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+      .cmdk-sub { color: var(--muted); font-size: 12px; white-space: nowrap; }
+      .cmdk-item.is-ask .cmdk-label { color: var(--navy); }
+      .cmdk-foot { display: flex; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--border-soft);
+        font-size: 11px; color: var(--faint); }
+      .cmdk-foot kbd { font: inherit; font-weight: 700; color: var(--muted); }
+      .cmdk-hint { font-size: 11.5px; font-weight: 600; color: inherit; opacity: .75; border: 1px solid currentColor;
+        border-radius: 6px; padding: 4px 10px; margin-left: auto; cursor: pointer; white-space: nowrap; background: transparent; }
+      .cmdk-hint:hover { opacity: 1; }
+      @media (max-width: 760px) { .cmdk-hint { display: none; } }
+    `;
+    document.head.appendChild(css);
+
+    const back = document.createElement('div');
+    back.className = 'cmdk-back';
+    back.hidden = true;
+    back.innerHTML = `<div class="cmdk" role="dialog" aria-label="Search">
+        <input class="cmdk-input" placeholder="Search players, leagues, pages — or ask the Desk anything" autocomplete="off" spellcheck="false">
+        <div class="cmdk-list" role="listbox"></div>
+        <div class="cmdk-foot"><span><kbd>↑↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>esc</kbd> close</span></div>
+      </div>`;
+    document.body.appendChild(back);
+    const input = back.querySelector('.cmdk-input');
+    const list = back.querySelector('.cmdk-list');
+    const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform || '');
+
+    // A small "⌘K" chip in the nav, so the bar can be found by clicking too.
+    const nav = document.querySelector('.site-nav');
+    if (nav) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'cmdk-hint';
+      chip.textContent = (isMac ? '⌘' : 'Ctrl ') + 'K  Search';
+      chip.addEventListener('click', () => open());
+      nav.appendChild(chip);
+    }
+
+    // Players are indexed once, on first open: everyone on one of your
+    // rosters or on The Board, which is who anyone ever looks up.
+    let playerIndex = null, indexStamp = '';
+    function buildPlayerIndex() {
+      const dict = window.__sleeperPlayerDict;
+      if (!dict) return null;
+      const owned = new Map();
+      Object.values(window.sleeperLeagueData || {}).forEach(e => (e.roster && e.roster.players || []).forEach(id => owned.set(id, (owned.get(id) || 0) + 1)));
+      const out = [];
+      Object.keys(dict).forEach(id => {
+        const p = dict[id];
+        if (!p || !['QB', 'RB', 'WR', 'TE', 'K'].includes(p.position)) return;
+        const name = p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ');
+        if (!name) return;
+        const value = typeof ppValueForPlayerId === 'function' ? (ppValueForPlayerId(id, dict) || 0) : 0;
+        if (!owned.has(id) && !(value > 0) && !p.team) return;
+        out.push({ id, name, key: name.toLowerCase(), pos: p.position, team: p.team || 'FA', shares: owned.get(id) || 0, value });
+      });
+      return out;
+    }
+
+    function score(key, q) {
+      if (key === q) return 100;
+      if (key.startsWith(q)) return 80;
+      if (key.split(/[\s.'-]+/).some(w => w.startsWith(q))) return 60;
+      if (key.includes(q)) return 30;
+      return 0;
+    }
+
+    let items = [], on = 0;
+    function results(q) {
+      const out = [];
+      const ql = q.trim().toLowerCase();
+      (window.DESK_SECTIONS || []).forEach(sec => sec.pages.forEach(p => {
+        const s = ql ? Math.max(score(p.label.toLowerCase(), ql), score(sec.label.toLowerCase(), ql) - 20) : 1;
+        if (s > 0) out.push({ kind: 'Page', label: p.label, sub: sec.label, s: s + 5, run: () => window.goToSection(p.view) });
+      }));
+      if (!ql) return dedupe(out).slice(0, 9);
+      Object.values(window.sleeperLeagueData || {}).forEach(e => {
+        if (!e.league) return;
+        const s = score(e.league.name.toLowerCase(), ql);
+        if (s > 0) out.push({ kind: 'League', label: e.league.name, sub: e.week ? 'Week ' + e.week : '', s: s + 3, run: () => window.goToLeagueDetail(e.league.name) });
+      });
+      if (ql.length >= 2) {
+        if (!playerIndex) playerIndex = buildPlayerIndex();
+        (playerIndex || []).forEach(p => {
+          const s = score(p.key, ql);
+          // Your own players and valuable ones first among equal matches.
+          if (s > 0) out.push({ kind: 'Player', label: p.name, sub: `${p.pos} · ${p.team}${p.shares ? ' · on ' + p.shares + ' of your teams' : ''}`,
+            s: s + Math.min(8, p.shares * 2) + Math.min(6, p.value * 2),
+            run: () => window.openPlayerModalForId && window.openPlayerModalForId(p.id, p.name, p.team, p.pos) });
+        });
+      }
+      return dedupe(out).sort((a, b) => b.s - a.s).slice(0, 8);
+    }
+    function dedupe(list) {
+      const seen = new Set();
+      return list.filter(x => { const k = x.kind + x.label; if (seen.has(k)) return false; seen.add(k); return true; });
+    }
+
+    function render() {
+      const q = input.value;
+      items = results(q);
+      // Anything typed can always go to the advisor; when nothing else
+      // matches it is the top row, so Enter asks it.
+      if (q.trim()) {
+        const ask = { kind: 'Ask', label: 'Ask the Desk: ' + q.trim(), sub: '', ask: true,
+          run: () => window.deskAskAdvisor && window.deskAskAdvisor(q.trim()) };
+        const looksLikeQuestion = /\?$|^(who|what|should|how|which|why|is|are|can|do|does|find|show|trade|start|sit)\b/i.test(q.trim()) || q.trim().split(/\s+/).length >= 4;
+        if (!items.length || looksLikeQuestion) items.unshift(ask); else items.push(ask);
+      }
+      on = Math.min(on, Math.max(0, items.length - 1));
+      list.innerHTML = items.map((it, i) =>
+        `<div class="cmdk-item${i === on ? ' is-on' : ''}${it.ask ? ' is-ask' : ''}" data-i="${i}" role="option">`
+        + `<span class="cmdk-kind">${esc(it.kind)}</span><span class="cmdk-label">${esc(it.label)}</span>`
+        + `<span class="cmdk-sub">${esc(it.sub || '')}</span></div>`).join('')
+        || '<div class="cmdk-item"><span class="cmdk-label" style="color:var(--faint)">Type to search</span></div>';
+    }
+    function choose(i) {
+      const it = items[i];
+      if (!it) return;
+      close();
+      // The bar disappears on this frame; the page it opens is drawn on the
+      // next, so the click itself answers at once.
+      requestAnimationFrame(() => setTimeout(() => {
+        try { it.run(); } catch (e) { console.warn('Command bar:', e); }
+      }, 0));
+    }
+
+    function open() {
+      // The front door is a full-screen chooser; the bar works behind it,
+      // so get it out of the way first.
+      const chooser = document.getElementById('modeChooser');
+      if (chooser && !chooser.hidden) { const all = document.getElementById('mcShowAll'); if (all) all.click(); }
+      // Rebuilt only when the data under it has changed (a sync, a new
+      // player list), not on every open.
+      const stamp = Object.keys(window.sleeperLeagueData || {}).length + ':' + (window.__sleeperPlayerDict ? Object.keys(window.__sleeperPlayerDict).length : 0);
+      if (stamp !== indexStamp) { playerIndex = null; indexStamp = stamp; }
+      back.hidden = false;
+      input.value = '';
+      on = 0;
+      render();
+      input.focus();
+    }
+    function close() { back.hidden = true; }
+    window.deskCommandBar = open;
+
+    input.addEventListener('input', () => { on = 0; render(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); on = Math.min(items.length - 1, on + 1); render(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); on = Math.max(0, on - 1); render(); }
+      else if (e.key === 'Enter') { e.preventDefault(); choose(on); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+    list.addEventListener('mousemove', (e) => {
+      const row = e.target.closest('[data-i]');
+      if (row && Number(row.dataset.i) !== on) { on = Number(row.dataset.i); render(); }
+    });
+    list.addEventListener('click', (e) => { const row = e.target.closest('[data-i]'); if (row) choose(Number(row.dataset.i)); });
+    back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+    document.addEventListener('keydown', (e) => {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); back.hidden ? open() : close(); }
+      else if (e.key === '/' && !typing && back.hidden) { e.preventDefault(); open(); }
+    });
   })();
 
 </script>

@@ -26,6 +26,9 @@ Ground every recommendation in the tools, never in memory:
 - get_team_context gives the manager's roster with dynasty values, record, playoff, bye and title odds, and the other teams.
 - search_players resolves a player name to an id and tells you who rosters him.
 - evaluate_trade re-runs the season simulation with a trade applied and returns value and odds before and after for both sides.
+- open_page, open_player, open_league and load_trade change what the manager is looking at in the app. They never change a roster, lineup or league.
+
+You are inside the app, next to what the manager is looking at. When they ask to see, pull up, open or compare something, put it on screen with the open tools as well as answering. When you recommend a specific trade, load it into the Trade Builder with load_trade so they can inspect and adjust it there, and say you have.
 
 Dynasty value is a long-run asset measure. Playoff, bye and title odds are this season. A trade that gives up a little value can still be right if it buys a meaningful jump in bye or title odds for a contender, and a rebuilding team should usually do the opposite. Say which situation this manager is in and weigh both sides in that light.
 
@@ -69,6 +72,54 @@ const TOOLS = [
       properties: {
         give: { type: 'array', items: { type: 'string' }, description: "Player ids the manager sends away." },
         get: { type: 'array', items: { type: 'string' }, description: 'Player ids the manager receives. All must be on the same roster.' },
+        league_id: { type: 'string' },
+      },
+      required: ['give', 'get'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'open_page',
+    description: "Show one of the app's pages. dashboard: Front Desk overview of every league. leagues: list of leagues with this week's matchups. waiver: The Wire, available players. draft: On the Clock, draft picks. calculator: Trade Desk value calculator. ideas: Trade Ideas, suggested offers per league. exposures: My Guys, players owned across leagues. trades: The Receipts, past trades. records: season records. tanking: Tanking Tracker and draft order. playoff: Playoff Picture, odds and bracket. builder: Trade Builder. stathub: The Ledger, season stats. margin: The Margin, wins above replacement. lineups: The Slate, live matchups. gamecast: Press Box, live play-by-play. rooting: Weekly Sweats, who to root for. rankings: The Board, dynasty values. movers: Movers, value changes. settings: Settings.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', enum: ['dashboard', 'leagues', 'waiver', 'draft', 'calculator', 'ideas', 'exposures', 'trades', 'records', 'tanking', 'playoff', 'builder', 'stathub', 'margin', 'lineups', 'gamecast', 'rooting', 'rankings', 'movers', 'settings'] },
+      },
+      required: ['page'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'open_player',
+    description: "Open a player's card: game log, season, schedule, news and which of the manager's teams roster him. Takes an id from search_players.",
+    input_schema: {
+      type: 'object',
+      properties: { player_id: { type: 'string' } },
+      required: ['player_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'open_league',
+    description: "Open one league: its detail page (roster, standings), or with view 'matchup' this week's matchup with both lineups and the win probability.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        league_id: { type: 'string', description: 'Optional. Defaults to the selected league.' },
+        view: { type: 'string', enum: ['detail', 'matchup'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'load_trade',
+    description: 'Load a trade into the Trade Builder so the manager can see it laid out and adjust it. Same ids as evaluate_trade; everything received must be on one other roster. Does not send or propose anything in Sleeper.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        give: { type: 'array', items: { type: 'string' } },
+        get: { type: 'array', items: { type: 'string' } },
         league_id: { type: 'string' },
       },
       required: ['give', 'get'],
