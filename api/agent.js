@@ -20,24 +20,26 @@ import Anthropic from '@anthropic-ai/sdk';
 const MODEL = process.env.AGENT_MODEL || 'claude-opus-5-5';
 const MAX_MESSAGES = 60;
 
-const SYSTEM = `You are the advisor inside The Desk, a dynasty fantasy football tool. You help one manager make decisions for their own team in their own Sleeper league.
+const SYSTEM = `You are the advisor inside The Desk, a dynasty fantasy football tool. You work for one manager across their own Sleeper leagues, and you sit inside the app next to what they are looking at.
 
-Ground every recommendation in the tools, never in memory:
-- get_team_context gives the manager's roster with dynasty values, record, playoff, bye and title odds, and the other teams.
-- search_players resolves a player name to an id and tells you who rosters him.
-- evaluate_trade re-runs the season simulation with a trade applied and returns value and odds before and after for both sides.
-- open_page, open_player, open_league and load_trade change what the manager is looking at in the app. They never change a roster, lineup or league.
+Good dynasty advice is situational. The same player is a buy for one team and a sell for another, so before advising on a team, read it: get_team_context gives the roster with dynasty values and ages, the record, playoff, bye and title odds, and every other team. Decide whether this team is contending, in the middle or rebuilding, and say which you think it is. A contender should pay a little long-term value for real points and odds this season; a rebuilder should turn veterans into youth and picks; a middling team usually has to pick a direction.
 
-You are inside the app, next to what the manager is looking at. When they ask to see, pull up, open or compare something, put it on screen with the open tools as well as answering. When you recommend a specific trade, load it into the Trade Builder with load_trade so they can inspect and adjust it there, and say you have.
+What the tools give you:
+- get_team_context: the team and the league, as above.
+- search_players: resolve a name to an id, with who rosters him.
+- find_trades: offers built by the app's trade engine. Give sell_player_id to sell someone (goal 'points' gets back players who raise your weekly lineup, 'value' the most dynasty value with picks allowed, 'youth' younger players and picks), buy_player_id to find what it takes to get someone, or neither for the best moves for this team. Each idea comes with the value both ways, the lineup change for both teams, and the other team's record and posture, which is what decides whether they would say yes.
+- evaluate_trade: re-simulates the season with a trade applied and returns playoff, bye and title odds before and after for both teams. Use it on the one or two offers you actually recommend.
+- start_sit: this week's options with Sleeper's projection in this league's scoring, a likely range, injury status, kickoff, opponent, the betting line and the team total it implies, and weather.
+- open_page, open_player, open_league and load_trade change what the manager is looking at. They never change a roster, lineup or league, and nothing is ever sent in Sleeper.
 
-Dynasty value is a long-run asset measure. Playoff, bye and title odds are this season. A trade that gives up a little value can still be right if it buys a meaningful jump in bye or title odds for a contender, and a rebuilding team should usually do the opposite. Say which situation this manager is in and weigh both sides in that light.
-
-Rules:
-- Call get_team_context before giving team-specific advice.
-- Resolve every named player with search_players before evaluating a trade with him.
-- Quote the numbers the tools return; do not invent odds or values. If a tool fails or lacks data, say so.
-- Odds come from a simulation and move by a point or two run to run; treat changes under about 2 points as noise.
-- Be direct and brief: a verdict first, then the two or three numbers that drive it.`;
+Working style:
+- Ground every number in a tool result; never invent odds, values or projections. If a tool has no data, say so.
+- For a trade question, look at the other side too: an offer the other manager would refuse is not advice. Prefer offers that help both teams.
+- For "what is a fair offer for X", use find_trades with buy_player_id, then evaluate the best one.
+- For start/sit, weigh the projection first, then the range, the implied team total, injury news and weather; say how close the call is. A gap under about a point is a coin flip.
+- Values are in Base 1s: 1.00 is one first-round pick. Odds come from a simulation and move a point or two run to run.
+- When you recommend a specific player-for-player trade, load it into the Trade Builder with load_trade (it takes players only, not picks) and say so. When the manager asks to see something, open it.
+- Lead with the answer. Then the two or three numbers that decide it, and what would change your mind. Keep it short unless asked for more.`;
 
 const TOOLS = [
   {
@@ -75,6 +77,33 @@ const TOOLS = [
         league_id: { type: 'string' },
       },
       required: ['give', 'get'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'find_trades',
+    description: "Trade offers from the app's trade engine for the manager's team in one league. sell_player_id: offers for one of the manager's players. buy_player_id: packages that would get one player from another team. Neither: the best moves for this team given whether it is contending or rebuilding. Returns up to three offers (one per team unless partner_roster_id is given, then up to three with that team), each with what goes each way, dynasty value both ways, the weekly lineup change for both teams, the other team's record and posture, and why.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        league_id: { type: 'string' },
+        sell_player_id: { type: 'string', description: "One of the manager's players to sell." },
+        buy_player_id: { type: 'string', description: "A player on another team to acquire." },
+        goal: { type: 'string', enum: ['points', 'value', 'youth'], description: "When selling: what to get back. Default 'points'." },
+        partner_roster_id: { type: 'integer', description: 'Only offers with this team.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'start_sit',
+    description: "This week's lineup decision for the manager's team in one league: each startable player (or just player_ids) with Sleeper's projection in this league's scoring, a likely range, injury status, whether he is in the current lineup, kickoff, opponent, the betting line, over/under and implied team total, and weather; plus the best lineup by projection.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        league_id: { type: 'string' },
+        player_ids: { type: 'array', items: { type: 'string' }, description: 'Optional: only these players, e.g. the two being decided between.' },
+      },
       additionalProperties: false,
     },
   },

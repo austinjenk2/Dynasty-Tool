@@ -30505,6 +30505,14 @@
             period: comp.status ? comp.status.period : null,
             clock: comp.status ? comp.status.displayClock : null,
             odds,
+            // Forecast and roof, from the same payload. ESPN gives weather
+            // for outdoor games ahead of kickoff and nothing for domes.
+            indoor: !!(comp.venue && comp.venue.indoor),
+            weather: ev.weather ? {
+              summary: ev.weather.displayValue || null,
+              tempF: ev.weather.temperature != null ? Number(ev.weather.temperature)
+                : (ev.weather.highTemperature != null ? Number(ev.weather.highTemperature) : null),
+            } : null,
           };
         });
       });
@@ -37750,6 +37758,49 @@
         const theirLine = lineup(theirIds);
         const theirs = assetsOf(r);
 
+        // Selling one named player (the advisor's "sell X"). goal says
+        // what you want back: 'points' -- players who raise your starting
+        // lineup; 'value' -- the most dynasty value, picks included;
+        // 'youth' -- younger players and picks. The value window is read
+        // from your side, as in a rebuild sale.
+        if (opts.sellId) {
+          const s = mine.players.find(a => a.id === String(opts.sellId));
+          if (!s) return;
+          // A rebuilding team does not buy veterans -- the same rule the
+          // rest of the engine follows.
+          if (them.kind === 'rebuilder' && isVet(s)) return;
+          const goal = opts.goal || 'points';
+          const pool = (goal === 'points' ? theirs.players : theirs.players.concat(theirs.picks))
+            .filter(a => goal !== 'youth' || isYoung(a))
+            .sort((a, b) => b.value - a.value).slice(0, 14);
+          const found = [];
+          combos(pool, 3).forEach(pkg => {
+            const got = sum(pkg), net = got - s.value;
+            if (net > winCap(s.value) || net < -lossCap(s.value)) return;
+            const back = pkg.filter(a => a.kind === 'player').map(a => a.id);
+            const myGain = lineup(myIds.filter(id => id !== s.id).concat(back)).total - myLine.total;
+            if (goal === 'points' && myGain < 0.3) return;
+            const theirGain = lineup(theirIds.filter(id => !back.includes(id)).concat([s.id])).total - theirLine.total;
+            const picks = pkg.filter(a => a.kind === 'pick').length;
+            // Points: the likeliest yes -- close to even, and not a hit to
+            // their own lineup. Value: as much back as the window allows.
+            const score = goal === 'points' ? myGain * 1.5 - Math.abs(net) * 3 + Math.min(0, theirGain) * 0.8 + Math.max(0, theirGain) * 0.4 - pkg.length * 0.4
+              : goal === 'value' ? net * 6 + myGain * 0.3 + Math.max(0, theirGain) * 0.3 - pkg.length * 0.2
+              : net * 4 + pkg.filter(isYoung).length * 0.6 + picks * 0.4 - pkg.length * 0.2;
+            found.push({ pkg, got, net, myGain, theirGain, score });
+          });
+          found.sort((a, b) => b.score - a.score).slice(0, perTarget).forEach(d => {
+            const why = [d.myGain >= 0 ? `+${d.myGain.toFixed(1)} pts/wk to your starting lineup` : `${d.myGain.toFixed(1)} pts/wk to your lineup`,
+              d.theirGain > 0 ? `${esc(name(s))} adds +${d.theirGain.toFixed(1)} pts/wk to their lineup` : `${esc(name(s))} would not start for them`,
+              `${teamName(entry, r.roster_id)} is ${them.record} (${them.kind})`];
+            ideas.push({ entry, partner: r, them, give: [s], get: d.pkg, giveV: s.value, getV: d.got, net: d.net,
+              myGain: d.myGain, theirDelta: d.theirGain, why,
+              // A contender that would start him is the likeliest buyer.
+              score: d.score + (them.kind === 'contender' && d.theirGain > 0 ? 1.5 : 0) });
+          });
+          return;
+        }
+
         if (myMode === 'contend' || opts.targetId) {
           // Surplus: whoever does not start for you, and your picks.
           const surplus = mine.players.filter(a => !myLine.ids.has(a.id)).concat(mine.picks)
@@ -39750,6 +39801,112 @@
       return out;
     }
 
+    // ---- Trade ideas on demand ------------------------------------------
+    // The Trade Ideas engine, pointed where the manager asks: sell one
+    // player, buy one player, or (neither) the best moves for this team.
+    async function toolFindTrades(input) {
+      const entry = agentEntry(input.league_id);
+      if (!entry) return { error: 'No Sleeper league loaded.' };
+      if (typeof window.tiBuildIdeas !== 'function' || typeof window.tiPpgFor !== 'function') return { error: 'Trade engine unavailable.' };
+      const dict = await window.sleeperGetPlayerDict();
+      const maker = await window.tiPpgFor(entry.league.season);
+      const tank = typeof sbGetTankList === 'function' ? sbGetTankList() : new Set();
+      const opts = {
+        partnerId: input.partner_roster_id != null ? Number(input.partner_roster_id) : undefined,
+        targetId: input.buy_player_id ? String(input.buy_player_id) : null,
+        sellId: input.sell_player_id ? String(input.sell_player_id) : null,
+        goal: input.goal || 'points',
+      };
+      if (opts.sellId && !(entry.roster.players || []).includes(opts.sellId)) return { error: 'That player is not on your roster in this league.' };
+      if (opts.targetId && (entry.roster.players || []).includes(opts.targetId)) return { error: 'That player is already on your roster.' };
+      const res = window.tiBuildIdeas(entry, dict, maker(entry.league), tank, opts);
+      const asset = (a) => a.kind === 'pick'
+        ? { pick: res.name(a), value: Math.round(a.value * 100) / 100 }
+        : { id: a.id, name: res.name(a), pos: a.p.position || null, age: a.p.age || null, value: Math.round(a.value * 100) / 100 };
+      const r2 = (x) => Math.round(x * 100) / 100;
+      return {
+        your_plan_in_this_league: res.mode === 'rebuild' ? 'rebuilding (marked as tanking)' : 'contending',
+        your_lineup_points_per_week: r2(res.myLineTotal),
+        ideas: res.ideas.map(i => ({
+          partner: agentTeamName(entry, i.partner.roster_id),
+          partner_roster_id: i.partner.roster_id,
+          partner_record: i.them.record,
+          partner_posture: i.them.kind,
+          partner_playoff_pct: i.them.pct != null ? Math.round(i.them.pct * 1000) / 10 : null,
+          you_give: i.give.map(asset),
+          you_get: i.get.map(asset),
+          value_given: r2(i.giveV), value_received: r2(i.getV), value_net: r2(i.net),
+          your_lineup_change_pts_per_week: r2(i.myGain),
+          their_lineup_change_pts_per_week: r2(i.theirDelta || 0),
+          why: i.why.map(w => String(w).replace(/<[^>]+>/g, '')),
+          includes_picks: i.give.concat(i.get).some(a => a.kind === 'pick'),
+        })),
+        note: res.ideas.length ? null : 'No offer lands inside the fair-value window with any team. Try another goal, or name a different player.',
+      };
+    }
+
+    // ---- Start / sit ----------------------------------------------------
+    // This week's lineup decision, with what each option is projected for
+    // in this league's scoring, its range, and the game around it: kickoff,
+    // opponent, the betting line and the team total it implies, weather.
+    async function toolStartSit(input) {
+      const entry = agentEntry(input.league_id);
+      if (!entry) return { error: 'No Sleeper league loaded.' };
+      const dict = await window.sleeperGetPlayerDict();
+      const league = entry.league, week = entry.week;
+      const espn = window.sleeperGetEspnGameData ? await window.sleeperGetEspnGameData(week, league.season).catch(() => ({})) : {};
+      const roster = (entry.allRosters || []).find(r => r.roster_id === entry.roster.roster_id) || entry.roster;
+      const pool = typeof sbStartablePlayers === 'function' ? sbStartablePlayers(roster) : (roster.players || []);
+      const asked = (input.player_ids || []).map(String);
+      const ids = asked.length ? asked.filter(id => pool.includes(id)) : pool;
+      const r1 = (x) => x == null ? null : Math.round(x * 10) / 10;
+      const teamTotal = (g, team) => {
+        const o = g && g.odds;
+        if (!o || o.overUnder == null || !o.details) return null;
+        const m = /^([A-Z]{2,4})\s*(-?\d+(?:\.\d+)?)$/.exec(o.details.trim());
+        if (!m) return o.details === 'EVEN' ? r1(o.overUnder / 2) : null;
+        const fav = (m[1] === 'WSH' ? 'WAS' : m[1]), spread = Math.abs(Number(m[2]));
+        return r1(team === fav ? (o.overUnder + spread) / 2 : (o.overUnder - spread) / 2);
+      };
+      const declared = new Set((entry.myMatchup && entry.myMatchup.starters || []).filter(id => id && id !== '0'));
+      const players = ids.map(id => {
+        const p = dict[id] || {};
+        const proj = typeof sbProjectionFor === 'function' ? Number(sbProjectionFor(id, null, league)) || 0 : 0;
+        const k = typeof SB_SIGMA_K !== 'undefined' ? (SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT) : 1;
+        const g = p.team ? espn[p.team] : null;
+        return {
+          id, name: agentPlayerName(p), pos: p.position || null, nfl: p.team || null,
+          injury: p.injury_status || null,
+          projected: r1(proj),
+          // About a 20th-80th percentile week.
+          range: [r1(Math.max(0, proj - 0.84 * k * proj)), r1(proj + 0.84 * k * proj)],
+          in_current_lineup: declared.has(id),
+          game: g ? {
+            opponent: (g.homeAway === 'home' ? 'vs ' : '@ ') + (g.oppAbbr || '?'),
+            kickoff: g.when || null,
+            status: g.state === 'post' ? 'final' : g.state === 'in' ? 'in progress' : 'not started',
+            line: g.odds ? g.odds.details : null,
+            over_under: g.odds ? g.odds.overUnder : null,
+            implied_team_total: teamTotal(g, p.team),
+            indoor: !!g.indoor,
+            weather: g.indoor ? 'dome' : (g.weather ? [g.weather.summary, g.weather.tempF != null ? g.weather.tempF + '°F' : null].filter(Boolean).join(', ') : null),
+          } : { status: 'no game this week (bye or free agent)' },
+        };
+      }).sort((a, b) => b.projected - a.projected);
+      let best = null;
+      if (typeof sbOptimalLineupIds === 'function') {
+        const ids2 = sbOptimalLineupIds(pool, league, null) || [];
+        best = ids2.map(id => agentPlayerName(dict[id] || {}));
+      }
+      return {
+        league: league.name, week,
+        lineup_slots: (league.roster_positions || []).filter(s => s !== 'BN' && s !== 'IR' && s !== 'TAXI'),
+        best_lineup_by_projection: best,
+        players,
+        note: 'Projections are Sleeper’s, scored with this league’s settings. A player whose game has started can no longer be moved.',
+      };
+    }
+
     // ---- Driving the app ------------------------------------------------
     // The advisor can do more than answer: it can put the right screen in
     // front of you. These tools change what the page shows and nothing
@@ -39813,6 +39970,8 @@
       open_player: toolOpenPlayer,
       open_league: toolOpenLeague,
       load_trade: toolLoadTrade,
+      find_trades: toolFindTrades,
+      start_sit: toolStartSit,
     };
     async function agentRunTool(name, input) {
       const fn = AGENT_TOOLS[name];
@@ -39930,6 +40089,8 @@
       open_player: 'Opening the player…',
       open_league: 'Opening the league…',
       load_trade: 'Loading the trade into the Trade Builder…',
+      find_trades: 'Searching every team for offers…',
+      start_sit: 'Checking projections, lines and weather…',
     };
     function agentEsc(s) {
       return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
