@@ -28369,7 +28369,83 @@
     while (!step.done) step = it.next();
     return step.value;
   }
+  // ---- The season simulation in a web worker -------------------------
+  // Off the main thread entirely, so the playoff odds can rebuild while
+  // the page stays fully responsive. The worker is assembled from this
+  // page's own copies of the functions the simulation uses, so it can
+  // never run different maths, and it starts from the same seed and hands
+  // back where its random stream ended -- the answers are identical to the
+  // in-page run. If a worker cannot start, the batched in-page run below
+  // takes over.
+  let ppWorker = null, ppWorkerBroken = false, ppWorkerSeq = 0;
+  const ppWorkerWaiting = new Map();
+  function ppGetWorker() {
+    if (ppWorker || ppWorkerBroken) return ppWorker;
+    try {
+      const fns = [ppSeedRandom, ppRandom, ppRandNormal, sbNormalCdf, sbWinProbability,
+        ppSeasonOutcome, ppPlayoffField, ppBracketOrder, ppRunSimsGen].map(f => f.toString()).join('\n');
+      const src = [
+        'let ppRandState = 0x9e3779b9, ppSpareNormal = null;',
+        `const PP_SIM_RUNS = ${JSON.stringify(PP_SIM_RUNS)}, PP_LEVERAGE_RUNS = ${JSON.stringify(PP_LEVERAGE_RUNS)};`,
+        `const SB_SIGMA_FALLBACK = ${JSON.stringify(SB_SIGMA_FALLBACK)}, PP_SIM_YIELD_EVERY = ${JSON.stringify(PP_SIM_YIELD_EVERY)};`,
+        fns,
+        'onmessage = (e) => {',
+        '  const { id, ctx, forced } = e.data;',
+        '  try {',
+        '    const it = ppRunSimsGen(ctx, forced);',
+        '    let step = it.next();',
+        '    while (!step.done) step = it.next();',
+        '    postMessage({ id, out: step.value, rng: [ppRandState, ppSpareNormal] });',
+        '  } catch (err) { postMessage({ id, error: String(err && err.message || err) }); }',
+        '};',
+      ].join('\n');
+      ppWorker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      ppWorker.onmessage = (e) => {
+        const w = ppWorkerWaiting.get(e.data.id);
+        if (!w) return;
+        ppWorkerWaiting.delete(e.data.id);
+        if (e.data.error) w.reject(new Error(e.data.error)); else w.resolve(e.data);
+      };
+      ppWorker.onerror = (e) => {
+        // A worker that fails to load or throws at the top level: stop
+        // using it and let everything waiting fall back.
+        ppWorkerBroken = true;
+        ppWorkerWaiting.forEach(w => w.reject(new Error('worker failed')));
+        ppWorkerWaiting.clear();
+        try { ppWorker.terminate(); } catch (x) {}
+        ppWorker = null;
+        if (e && e.preventDefault) e.preventDefault();
+      };
+    } catch (err) {
+      ppWorkerBroken = true;
+      ppWorker = null;
+    }
+    return ppWorker;
+  }
+  function ppRunSimsInWorker(ctx, forced) {
+    const w = ppGetWorker();
+    if (!w) return Promise.reject(new Error('no worker'));
+    const id = ++ppWorkerSeq;
+    return new Promise((resolve, reject) => {
+      ppWorkerWaiting.set(id, { resolve, reject });
+      w.postMessage({ id, ctx, forced: forced || null });
+    });
+  }
+  window.__ppWorkerState = () => ({ running: !!ppWorker, broken: ppWorkerBroken });
+
   async function ppRunSimsAsync(ctx, forced) {
+    try {
+      const r = await ppRunSimsInWorker(ctx, forced);
+      // Leave the shared random stream exactly where the in-page run would.
+      ppRandState = r.rng[0]; ppSpareNormal = r.rng[1];
+      return r.out;
+    } catch (err) {
+      // No worker here: the batched in-page run.
+    }
+    return ppRunSimsBatched(ctx, forced);
+  }
+  window.__ppRunSimsBatched = (ctx, forced) => ppRunSimsBatched(ctx, forced);
+  async function ppRunSimsBatched(ctx, forced) {
     const it = ppRunSimsGen(ctx, forced);
     let step = it.next();
     // The random stream is shared module state. This run keeps its own
