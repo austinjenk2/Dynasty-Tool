@@ -22043,6 +22043,188 @@
     // One sync at a time; a poll arriving mid-sync is dropped, since the
     // sync already in flight is fetching the same numbers it wanted.
     let syncInFlight = false;
+    // Bump when the shape of a saved sync changes; older copies are ignored.
+    const SNAPSHOT_VERSION = 1;
+
+    // ---- Drawing a sync ------------------------------------------------
+    // Turns one sync's downloads into window.sleeperLeagueData and every
+    // page. A real sync calls it with fresh data; opening the site calls it
+    // first with the copy saved last visit (fromCache), so the site appears
+    // at once and is then replaced by the real sync when that lands.
+    async function sbApplySleeperPayload(payload, fromCache) {
+        const saved = { userId: payload.userId };
+        const { leagues, week, season, rosters, allMatchups, allUsers, projections,
+          allTransactions, trendingAdds, allTradedPicks, allPrevRosters } = payload;
+        window.__sleeperAllLeagues = payload.allLeagues || leagues;
+        window.__sleeperLiveWeek = week;
+        if (fromCache && window.syncWeekDropdownsToLiveWeek) window.syncWeekDropdownsToLiveWeek(week);
+        window.__sleeperProjections = projections;
+        window.__sleeperTrendingAdds = trendingAdds;
+
+        const prevLeagueData = window.sleeperLeagueData || {};
+        window.sleeperLeagueData = {};
+        const rows = leagues.map((lg, i) => {
+          // rosters[i] is null only when this sync's fetch for this specific
+          // league failed -- reuse whatever rosters that league had last
+          // sync rather than treating the whole league as empty (which would
+          // make every real rostered player look like a free agent).
+          const prevEntry = prevLeagueData[lg.league_id];
+          const leagueRosters = rosters[i] || (prevEntry && prevEntry.allRosters) || [];
+          const ownedRoster = leagueRosters.find(r => r.owner_id === saved.userId);
+          const coOwnedRoster = !ownedRoster
+            ? leagueRosters.find(r => (r.co_owners || []).includes(saved.userId))
+            : null;
+          const isCoOwned = !ownedRoster && !!coOwnedRoster;
+          const myRoster = ownedRoster || coOwnedRoster || null;
+
+          const matchups = allMatchups[i] || [];
+          const myMatchup = myRoster ? matchups.find(m => m.roster_id === myRoster.roster_id) : null;
+          const oppMatchup = myMatchup
+            ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== myRoster.roster_id)
+            : null;
+          const oppRoster = oppMatchup ? leagueRosters.find(r => r.roster_id === oppMatchup.roster_id) : null;
+          const users = allUsers[i] || [];
+          const oppUser = oppRoster ? users.find(u => u.user_id === oppRoster.owner_id) : null;
+
+          const leagueTrades = (allTransactions[i] || []).filter(t => t && t.type === 'trade' && t.status === 'complete');
+          const myTrades = myRoster
+            ? leagueTrades.filter(t => (t.roster_ids || []).includes(myRoster.roster_id))
+            : [];
+
+          window.sleeperLeagueData[lg.league_id] = {
+            league: lg, roster: myRoster, isCoOwned, week, myMatchup, oppMatchup, oppUser,
+            allRosters: leagueRosters, users, trades: myTrades, allTrades: leagueTrades, allMatchups: matchups,
+            tradedPicks: allTradedPicks[i] || [],
+            prevSeasonRosters: allPrevRosters[i] || null,
+          };
+          return renderLeagueRow(lg, i, myRoster, isCoOwned, myMatchup, oppMatchup, oppUser);
+        });
+
+        // Did anything trade since last sync? Pick ownership is refetched
+        // on the next sync when it did, and left alone when it did not.
+        const tradeCount = Object.values(window.sleeperLeagueData)
+          .reduce((n, e) => n + ((e.allTrades && e.allTrades.length) || 0), 0);
+        window.__sleeperPicksStale = window.__sleeperLastTradeCount != null
+          && tradeCount !== window.__sleeperLastTradeCount;
+        window.__sleeperLastTradeCount = tradeCount;
+
+        // Draft data is cached per draft_id (not reset each sync) since a
+        // completed draft never changes -- only re-fetch drafts that are
+        // still pre_draft/drafting so an in-progress draft stays live.
+        window.__sleeperDraftCache = window.__sleeperDraftCache || {};
+        await Promise.all(leagues.map(async (lg) => {
+          const draftId = lg.draft_id;
+          const entry = window.sleeperLeagueData[lg.league_id];
+          if (!draftId || !entry) return;
+          const cached = window.__sleeperDraftCache[draftId];
+          if (cached && cached.draft && cached.draft.status === 'complete') {
+            entry.draftId = draftId;
+            return;
+          }
+          // The saved copy never waits on the network: a draft it does not
+          // already hold arrives with the real sync.
+          if (fromCache) {
+            if (cached) entry.draftId = draftId;
+            return;
+          }
+          try {
+            const [draft, picks] = await Promise.all([
+              sleeperFetch(`/draft/${draftId}`),
+              sleeperFetch(`/draft/${draftId}/picks`),
+            ]);
+            window.__sleeperDraftCache[draftId] = { draft, picks };
+            entry.draftId = draftId;
+          } catch (err) {
+            // Leave uncached -- Draft Room just skips this league's draft.
+          }
+        }));
+
+        leagueList.innerHTML = '';
+        rows.forEach(r => leagueList.appendChild(r));
+        reapplySort();
+
+        if (leagueCountChip) leagueCountChip.textContent = `${leagues.length} League${leagues.length === 1 ? '' : 's'}`;
+        if (fromCache) {
+          setSyncState('pending', 'Showing your last visit · syncing…');
+        } else {
+          lastSyncedAt = Date.now();
+          setSyncState('ok', 'Synced just now');
+        }
+        // Weekly Sweats builds window.__sleeperRootingRows, which other
+        // parts of the app read, so it runs now rather than from the queue.
+        // The chip is written by the Rooting Guide's recompute, which runs
+        // inside the call below -- but if that render bails for any reason
+        // the chip would sit blank with no explanation, so it is put into
+        // its idle state first and overwritten a moment later.
+        if (window.sbSetWeekSwing) window.sbSetWeekSwing(null);
+        if (window.renderRealRootingGuide) window.renderRealRootingGuide(window.__rgSelectedWeek || undefined);
+        // Everything else is a page repainting itself, so it goes through
+        // the queue: the page in front of you first, the rest in ~8ms
+        // slices with the browser free in between. See deskQueueRender.
+        const q = (key, view, fn) => deskQueueRender(key, view, fn);
+        q('exposures', 'exposures', () => window.renderRealExposures && window.renderRealExposures());
+        q('scoreboard', 'lineups', () => window.renderRealScoreboard && window.renderRealScoreboard());
+        // A week picked from the dropdown was fetched once and then left to
+        // go stale while the live week kept refreshing. Re-pull it on every
+        // sync so a past week picks up stat corrections and a future week
+        // picks up lineup changes, exactly as the live week does.
+        q('scoreboardWeek', 'lineups', () => window.refreshScoreboardWeekOverride && window.refreshScoreboardWeekOverride());
+        q('gamecast', 'gamecast', () => window.renderRealGameCast && window.renderRealGameCast());
+        q('trades', 'trades', () => window.renderRealTrades && window.renderRealTrades());
+        q('waiver', 'waiver', () => window.renderRealWaiverWire && window.renderRealWaiverWire());
+        q('draftRoom', 'draft', () => window.renderRealDraftRoom && window.renderRealDraftRoom());
+        q('myAdp', 'draft', () => window.renderRealMyAdp && window.renderRealMyAdp());
+        q('dashboard', 'dashboard', () => window.renderRealDashboard && window.renderRealDashboard());
+        q('notebook', 'settings', () => window.renderRealNotebook && window.renderRealNotebook());
+        q('schedule', 'dashboard', () => window.renderRealSchedule && window.renderRealSchedule(window.__scheduleSelectedWeek || undefined));
+        q('recordBook', 'records', () => window.renderRealRecordBook && window.renderRealRecordBook());
+        q('tanking', 'tanking', () => window.renderRealTankingTracker && window.renderRealTankingTracker());
+        q('rbMoney', 'settings', () => window.renderRecordBookMoneySettings && window.renderRecordBookMoneySettings());
+        q('blacklist', 'settings', () => renderLeagueBlacklistSettings());
+        q('contending', 'dashboard', () => window.renderContendingRanks && window.renderContendingRanks());
+        q('rosterTypes', 'dashboard', () => window.renderRosterTypeCategories && window.renderRosterTypeCategories());
+        q('rosterValue', 'dashboard', () => window.renderRosterValueRanks && window.renderRosterValueRanks());
+        // Pick values: every league's rest-of-season is simulated once per
+        // sync, off the render path entirely. Until it lands, everything
+        // that prices a pick falls back to the flat round value; when it
+        // does, the pages that show a pick value are asked to redraw with
+        // the real numbers.
+        if (window.ppBuildPickModels) {
+          window.ppBuildPickModels(() => {
+            if (window.renderRealTankingTracker) window.renderRealTankingTracker();
+            if (window.renderRealDashboard) window.renderRealDashboard();
+            if (window.renderRosterValueRanks) window.renderRosterValueRanks();
+            if (window.renderContendingRanks) window.renderContendingRanks();
+            if (window.refreshLeaguePlayoffOdds) window.refreshLeaguePlayoffOdds();
+            // Standings shows playoff and bye odds, so it redraws too when
+            // the simulation behind them lands -- but only if it is open.
+            if (window.ldstRender) window.ldstRender();
+          });
+        }
+        if (window.updateModeToggleBtn) window.updateModeToggleBtn();
+        if (leagueCountChip) {
+          const mode = getSiteMode();
+          leagueCountChip.title = mode && !getShowAllLeagues()
+            ? `Showing ${mode === 'dynasty' ? 'Dynasty' : 'Redraft'} leagues only`
+            : '';
+        }
+
+        // Warm the player dict for the empty-lineup-slot projection fill
+        // (sbEffectiveStarters) -- it's normally only fetched lazily when a
+        // League Detail/Exposures view needs it, but the Scoreboard/Leagues
+        // pages need it too now and are usually the first thing seen.
+        if (window.sleeperGetPlayerDict && !window.__sleeperPlayerDict) {
+          window.sleeperGetPlayerDict().then(() => {
+            if (window.renderRealScoreboard) window.renderRealScoreboard();
+            if (window.renderRealGameCast) window.renderRealGameCast();
+            if (window.renderRealDashboard) window.renderRealDashboard();
+            if (window.renderContendingRanks) window.renderContendingRanks();
+            if (window.renderRosterTypeCategories) window.renderRosterTypeCategories();
+            if (window.renderRosterValueRanks) window.renderRosterValueRanks();
+          }).catch(() => {});
+        }
+    }
+
     async function loadSleeperData() {
       const __syncT0 = performance.now();
       const saved = getSavedUser();
@@ -22161,161 +22343,16 @@
             return prevRosters;
           })),
         ]);
-        window.__sleeperProjections = projections;
-        window.__sleeperTrendingAdds = trendingAdds;
-
-        const prevLeagueData = window.sleeperLeagueData || {};
-        window.sleeperLeagueData = {};
-        const rows = leagues.map((lg, i) => {
-          // rosters[i] is null only when this sync's fetch for this specific
-          // league failed -- reuse whatever rosters that league had last
-          // sync rather than treating the whole league as empty (which would
-          // make every real rostered player look like a free agent).
-          const prevEntry = prevLeagueData[lg.league_id];
-          const leagueRosters = rosters[i] || (prevEntry && prevEntry.allRosters) || [];
-          const ownedRoster = leagueRosters.find(r => r.owner_id === saved.userId);
-          const coOwnedRoster = !ownedRoster
-            ? leagueRosters.find(r => (r.co_owners || []).includes(saved.userId))
-            : null;
-          const isCoOwned = !ownedRoster && !!coOwnedRoster;
-          const myRoster = ownedRoster || coOwnedRoster || null;
-
-          const matchups = allMatchups[i] || [];
-          const myMatchup = myRoster ? matchups.find(m => m.roster_id === myRoster.roster_id) : null;
-          const oppMatchup = myMatchup
-            ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== myRoster.roster_id)
-            : null;
-          const oppRoster = oppMatchup ? leagueRosters.find(r => r.roster_id === oppMatchup.roster_id) : null;
-          const users = allUsers[i] || [];
-          const oppUser = oppRoster ? users.find(u => u.user_id === oppRoster.owner_id) : null;
-
-          const leagueTrades = (allTransactions[i] || []).filter(t => t && t.type === 'trade' && t.status === 'complete');
-          const myTrades = myRoster
-            ? leagueTrades.filter(t => (t.roster_ids || []).includes(myRoster.roster_id))
-            : [];
-
-          window.sleeperLeagueData[lg.league_id] = {
-            league: lg, roster: myRoster, isCoOwned, week, myMatchup, oppMatchup, oppUser,
-            allRosters: leagueRosters, users, trades: myTrades, allTrades: leagueTrades, allMatchups: matchups,
-            tradedPicks: allTradedPicks[i] || [],
-            prevSeasonRosters: allPrevRosters[i] || null,
-          };
-          return renderLeagueRow(lg, i, myRoster, isCoOwned, myMatchup, oppMatchup, oppUser);
-        });
-
-        // Did anything trade since last sync? Pick ownership is refetched
-        // on the next sync when it did, and left alone when it did not.
-        const tradeCount = Object.values(window.sleeperLeagueData)
-          .reduce((n, e) => n + ((e.allTrades && e.allTrades.length) || 0), 0);
-        window.__sleeperPicksStale = window.__sleeperLastTradeCount != null
-          && tradeCount !== window.__sleeperLastTradeCount;
-        window.__sleeperLastTradeCount = tradeCount;
-
-        // Draft data is cached per draft_id (not reset each sync) since a
-        // completed draft never changes -- only re-fetch drafts that are
-        // still pre_draft/drafting so an in-progress draft stays live.
-        window.__sleeperDraftCache = window.__sleeperDraftCache || {};
-        await Promise.all(leagues.map(async (lg) => {
-          const draftId = lg.draft_id;
-          const entry = window.sleeperLeagueData[lg.league_id];
-          if (!draftId || !entry) return;
-          const cached = window.__sleeperDraftCache[draftId];
-          if (cached && cached.draft && cached.draft.status === 'complete') {
-            entry.draftId = draftId;
-            return;
-          }
-          try {
-            const [draft, picks] = await Promise.all([
-              sleeperFetch(`/draft/${draftId}`),
-              sleeperFetch(`/draft/${draftId}/picks`),
-            ]);
-            window.__sleeperDraftCache[draftId] = { draft, picks };
-            entry.draftId = draftId;
-          } catch (err) {
-            // Leave uncached -- Draft Room just skips this league's draft.
-          }
-        }));
-
-        leagueList.innerHTML = '';
-        rows.forEach(r => leagueList.appendChild(r));
-        reapplySort();
-
-        if (leagueCountChip) leagueCountChip.textContent = `${leagues.length} League${leagues.length === 1 ? '' : 's'}`;
-        lastSyncedAt = Date.now();
-        setSyncState('ok', 'Synced just now');
-        // Weekly Sweats builds window.__sleeperRootingRows, which other
-        // parts of the app read, so it runs now rather than from the queue.
-        // The chip is written by the Rooting Guide's recompute, which runs
-        // inside the call below -- but if that render bails for any reason
-        // the chip would sit blank with no explanation, so it is put into
-        // its idle state first and overwritten a moment later.
-        if (window.sbSetWeekSwing) window.sbSetWeekSwing(null);
-        if (window.renderRealRootingGuide) window.renderRealRootingGuide(window.__rgSelectedWeek || undefined);
-        // Everything else is a page repainting itself, so it goes through
-        // the queue: the page in front of you first, the rest in ~8ms
-        // slices with the browser free in between. See deskQueueRender.
-        const q = (key, view, fn) => deskQueueRender(key, view, fn);
-        q('exposures', 'exposures', () => window.renderRealExposures && window.renderRealExposures());
-        q('scoreboard', 'lineups', () => window.renderRealScoreboard && window.renderRealScoreboard());
-        // A week picked from the dropdown was fetched once and then left to
-        // go stale while the live week kept refreshing. Re-pull it on every
-        // sync so a past week picks up stat corrections and a future week
-        // picks up lineup changes, exactly as the live week does.
-        q('scoreboardWeek', 'lineups', () => window.refreshScoreboardWeekOverride && window.refreshScoreboardWeekOverride());
-        q('gamecast', 'gamecast', () => window.renderRealGameCast && window.renderRealGameCast());
-        q('trades', 'trades', () => window.renderRealTrades && window.renderRealTrades());
-        q('waiver', 'waiver', () => window.renderRealWaiverWire && window.renderRealWaiverWire());
-        q('draftRoom', 'draft', () => window.renderRealDraftRoom && window.renderRealDraftRoom());
-        q('myAdp', 'draft', () => window.renderRealMyAdp && window.renderRealMyAdp());
-        q('dashboard', 'dashboard', () => window.renderRealDashboard && window.renderRealDashboard());
-        q('notebook', 'settings', () => window.renderRealNotebook && window.renderRealNotebook());
-        q('schedule', 'dashboard', () => window.renderRealSchedule && window.renderRealSchedule(window.__scheduleSelectedWeek || undefined));
-        q('recordBook', 'records', () => window.renderRealRecordBook && window.renderRealRecordBook());
-        q('tanking', 'tanking', () => window.renderRealTankingTracker && window.renderRealTankingTracker());
-        q('rbMoney', 'settings', () => window.renderRecordBookMoneySettings && window.renderRecordBookMoneySettings());
-        q('blacklist', 'settings', () => renderLeagueBlacklistSettings());
-        q('contending', 'dashboard', () => window.renderContendingRanks && window.renderContendingRanks());
-        q('rosterTypes', 'dashboard', () => window.renderRosterTypeCategories && window.renderRosterTypeCategories());
-        q('rosterValue', 'dashboard', () => window.renderRosterValueRanks && window.renderRosterValueRanks());
-        // Pick values: every league's rest-of-season is simulated once per
-        // sync, off the render path entirely. Until it lands, everything
-        // that prices a pick falls back to the flat round value; when it
-        // does, the pages that show a pick value are asked to redraw with
-        // the real numbers.
-        if (window.ppBuildPickModels) {
-          window.ppBuildPickModels(() => {
-            if (window.renderRealTankingTracker) window.renderRealTankingTracker();
-            if (window.renderRealDashboard) window.renderRealDashboard();
-            if (window.renderRosterValueRanks) window.renderRosterValueRanks();
-            if (window.renderContendingRanks) window.renderContendingRanks();
-            if (window.refreshLeaguePlayoffOdds) window.refreshLeaguePlayoffOdds();
-            // Standings shows playoff and bye odds, so it redraws too when
-            // the simulation behind them lands -- but only if it is open.
-            if (window.ldstRender) window.ldstRender();
-          });
-        }
-        if (window.updateModeToggleBtn) window.updateModeToggleBtn();
-        if (leagueCountChip) {
-          const mode = getSiteMode();
-          leagueCountChip.title = mode && !getShowAllLeagues()
-            ? `Showing ${mode === 'dynasty' ? 'Dynasty' : 'Redraft'} leagues only`
-            : '';
-        }
-
-        // Warm the player dict for the empty-lineup-slot projection fill
-        // (sbEffectiveStarters) -- it's normally only fetched lazily when a
-        // League Detail/Exposures view needs it, but the Scoreboard/Leagues
-        // pages need it too now and are usually the first thing seen.
-        if (window.sleeperGetPlayerDict && !window.__sleeperPlayerDict) {
-          window.sleeperGetPlayerDict().then(() => {
-            if (window.renderRealScoreboard) window.renderRealScoreboard();
-            if (window.renderRealGameCast) window.renderRealGameCast();
-            if (window.renderRealDashboard) window.renderRealDashboard();
-            if (window.renderContendingRanks) window.renderContendingRanks();
-            if (window.renderRosterTypeCategories) window.renderRosterTypeCategories();
-            if (window.renderRosterValueRanks) window.renderRosterValueRanks();
-          }).catch(() => {});
-        }
+        // Everything downloaded, in one object: drawn by the same function
+        // whether it came from Sleeper just now or from the copy saved last
+        // visit, and saved for next time once it is drawn.
+        const payload = {
+          v: SNAPSHOT_VERSION, userId: saved.userId, at: Date.now(),
+          allLeagues: window.__sleeperAllLeagues, leagues, week, season,
+          rosters, allMatchups, allUsers, projections, allTransactions, trendingAdds, allTradedPicks, allPrevRosters,
+        };
+        await sbApplySleeperPayload(payload, false);
+        sbSaveSnapshot(payload);
       } catch (err) {
         setSyncState('error', "Couldn't sync — check your connection");
       } finally {
@@ -22398,12 +22435,16 @@
     const PLAYER_DB = 'dynastyToolCache';
     const PLAYER_STORE = 'players';
 
+    // Version 2 adds the snapshot store (the last sync, for instant loads)
+    // beside the player dictionary; both live in this one database.
+    const SNAPSHOT_STORE = 'snapshot';
     function playerDb() {
       return new Promise((resolve, reject) => {
         if (!window.indexedDB) return reject(new Error('no indexedDB'));
-        const req = indexedDB.open(PLAYER_DB, 1);
+        const req = indexedDB.open(PLAYER_DB, 2);
         req.onupgradeneeded = () => {
           if (!req.result.objectStoreNames.contains(PLAYER_STORE)) req.result.createObjectStore(PLAYER_STORE);
+          if (!req.result.objectStoreNames.contains(SNAPSHOT_STORE)) req.result.createObjectStore(SNAPSHOT_STORE);
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
@@ -22425,6 +22466,69 @@
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       }));
+    }
+
+    // ---- Instant loads: the last sync, saved for next visit --------------
+    // Every visit used to wait on dozens of Sleeper requests before anything
+    // appeared. The last successful sync is kept here and drawn the moment
+    // the site opens, through the same sbApplySleeperPayload a real sync
+    // uses, while the real sync runs; when that lands it replaces it. Kept
+    // per account and for a week at most -- older than that, the site just
+    // waits for Sleeper as before.
+    const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+    function sbSaveSnapshot(payload) {
+      // Saved after the page has drawn, so writing it never delays a sync.
+      const write = () => {
+        const record = Object.assign({}, payload, {
+          txCache: window.__sleeperTransactionsCache || {},
+          prevSeasonCache: window.__sleeperPrevSeasonCache || {},
+          draftCache: window.__sleeperDraftCache || {},
+        });
+        playerDb().then(db => {
+          const tx = db.transaction(SNAPSHOT_STORE, 'readwrite');
+          tx.objectStore(SNAPSHOT_STORE).put(record, 'last');
+        }).catch(() => { /* private mode, storage full: next visit just syncs */ });
+      };
+      if (window.requestIdleCallback) requestIdleCallback(write, { timeout: 4000 });
+      else setTimeout(write, 1000);
+    }
+    function sbReadSnapshot() {
+      return playerDb().then(db => new Promise((resolve) => {
+        const req = db.transaction(SNAPSHOT_STORE, 'readonly').objectStore(SNAPSHOT_STORE).get('last');
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      })).catch(() => null);
+    }
+    async function sbHydrateFromSnapshot() {
+      const saved = getSavedUser();
+      if (!saved) return false;
+      const snap = await sbReadSnapshot();
+      if (!snap || snap.v !== SNAPSHOT_VERSION || snap.userId !== saved.userId) return false;
+      if (!(Date.now() - snap.at < SNAPSHOT_MAX_AGE_MS)) return false;
+      // A real sync that already finished wins; the saved copy is only ever
+      // a stand-in for the first one.
+      if (lastSyncedAt) return false;
+      // Today's league filters, not the ones in force when it was saved.
+      const blacklist = getLeagueBlacklist();
+      const keep = (snap.leagues || []).map(lg => !blacklist.has(lg.league_id)
+        && (getShowAllLeagues() || sbLeagueMatchesMode(lg, getSiteMode())));
+      const pick = (arr) => (arr || []).filter((_, i) => keep[i]);
+      const payload = Object.assign({}, snap, {
+        leagues: pick(snap.leagues), rosters: pick(snap.rosters), allMatchups: pick(snap.allMatchups),
+        allUsers: pick(snap.allUsers), allTransactions: pick(snap.allTransactions),
+        allTradedPicks: pick(snap.allTradedPicks), allPrevRosters: pick(snap.allPrevRosters),
+      });
+      window.__sleeperTransactionsCache = Object.assign({}, snap.txCache || {}, window.__sleeperTransactionsCache || {});
+      window.__sleeperPrevSeasonCache = Object.assign({}, snap.prevSeasonCache || {}, window.__sleeperPrevSeasonCache || {});
+      window.__sleeperDraftCache = Object.assign({}, snap.draftCache || {}, window.__sleeperDraftCache || {});
+      try {
+        await sbApplySleeperPayload(payload, true);
+      } catch (err) {
+        console.warn('Saved data could not be drawn; waiting for Sleeper.', err);
+        return false;
+      }
+      if (typeof deskMark === 'function') deskMark('sync:fromSnapshot', 0);
+      return true;
     }
 
     // ---- Travis Hunter -------------------------------------------------
@@ -25590,6 +25694,9 @@
       // The chip names the account you own; the banner says who is being scouted.
       const own = getOwnUser();
       userChip.textContent = own ? own.username : saved.username;
+      // The copy saved last visit draws at once; the real sync starts at
+      // the same moment and replaces it when it lands.
+      sbHydrateFromSnapshot();
       loadSleeperData();
       startPolling();
     } else {
