@@ -5358,6 +5358,39 @@
   .scout-banner b { font-weight: 800; }
   .scout-banner button { font: inherit; font-size: 12px; font-weight: 800; color: var(--ink); background: var(--surface); border: 2px solid var(--ink); border-radius: 999px; padding: 3px 12px; cursor: pointer; }
   .adv-send { padding: 8px 14px; font: 700 13px 'Source Sans 3', sans-serif; text-transform: uppercase; color: var(--surface); background: var(--navy); border: 2px solid var(--ink); border-radius: 8px; cursor: pointer; }
+  /* ---- Close Calls (Game Day) ---- */
+  [data-view="decisions"] .cc-refresh { border:1px solid var(--border); background:var(--surface); color:var(--ink); border-radius:6px; padding:6px 12px; font:inherit; cursor:pointer; }
+  [data-view="decisions"] .cc-status { color:var(--muted); font-size:13px; }
+  .cc-alerts { border:1px solid var(--red); background:var(--red-bg); border-radius:8px; padding:10px 14px; margin:12px 0; }
+  .cc-alerts h3 { margin:0 0 6px; font-size:14px; color:var(--red); text-transform:uppercase; letter-spacing:.04em; }
+  .cc-alerts ul { margin:0; padding-left:18px; }
+  .cc-alerts li { margin:2px 0; font-size:14px; }
+  .cc-clean { color:var(--green); font-size:14px; margin:12px 0; }
+  .cc-league { border:1px solid var(--border); background:var(--surface); border-radius:10px; margin:14px 0; overflow:hidden; }
+  .cc-league-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding:10px 14px; border-bottom:1px solid var(--border-soft); }
+  .cc-league-head h2 { margin:0; font-size:17px; }
+  .cc-league-head span { color:var(--muted); font-size:13px; }
+  .cc-group { padding:10px 14px; border-bottom:1px solid var(--border-soft); }
+  .cc-group:last-child { border-bottom:0; }
+  .cc-ask { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; }
+  .cc-ask b { font-size:15px; }
+  .cc-ask button { border:1px solid var(--border); background:transparent; color:var(--navy); border-radius:6px; padding:3px 10px; font:inherit; font-size:13px; cursor:pointer; }
+  .cc-table-wrap { overflow-x:auto; }
+  .cc-table { width:100%; border-collapse:collapse; font-size:13px; }
+  .cc-table th { text-align:left; color:var(--faint); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:4px 6px; white-space:nowrap; }
+  .cc-table td { padding:6px; border-top:1px solid var(--border-soft); white-space:nowrap; vertical-align:middle; }
+  .cc-table td.cc-name { white-space:normal; min-width:150px; }
+  .cc-table td.cc-name a { color:var(--ink); font-weight:600; cursor:pointer; text-decoration:none; }
+  .cc-table tr.cc-pick td:first-child { box-shadow:inset 3px 0 0 var(--green); }
+  .cc-tag { display:inline-block; font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; border-radius:4px; padding:1px 5px; margin-left:4px; vertical-align:1px; }
+  .cc-tag-pick { background:var(--green-bg); color:var(--green); }
+  .cc-tag-in { border:1px solid var(--border); color:var(--muted); }
+  .cc-tag-inj { background:var(--red-bg); color:var(--red); }
+  .cc-num { font-variant-numeric:tabular-nums; }
+  .cc-good { color:var(--green); font-weight:600; }
+  .cc-bad { color:var(--red); font-weight:600; }
+  .cc-dim { color:var(--faint); }
+  .cc-empty { color:var(--muted); padding:20px 0; }
 </style>
 <!-- Rasterizes a trade card to a canvas for the "export as image" feature
      (Trade History's camera icon) -- real, widely-used library, no key. -->
@@ -6955,6 +6988,20 @@
 
 
     </div>
+  </div>
+
+  <div data-view="decisions">
+    <div class="page-title">
+      <h1>Close Calls</h1>
+      <p>Every lineup decision across your leagues that is close enough to think about. A group is the starters and bench players at a position (or sharing a flex) whose projections sit within the margin of each other: start 2 of 5, sit 1 of 4. Projections are Sleeper's, scored with each league's own settings. Matchup rank is fantasy points allowed to the position this season on the house line, 1st being the softest defense.</p>
+    </div>
+    <div class="sh-toolbar">
+      <label class="sh-field"><span>Within</span><select id="ccMargin"><option value="1">1 pt</option><option value="2">2 pts</option><option value="3" selected>3 pts</option><option value="5">5 pts</option></select></label>
+      <button type="button" class="cc-refresh" id="ccRefresh">Refresh</button>
+      <span class="cc-status" id="ccStatus"></span>
+    </div>
+    <div id="ccAlerts"></div>
+    <div id="ccBody"></div>
   </div>
 
   <div data-view="gamecast">
@@ -14002,6 +14049,7 @@
     ] },
     { id: 'gameday', label: 'Game Day', pages: [
       { view: 'lineups', label: 'The Slate' },
+      { view: 'decisions', label: 'Close Calls' },
       { view: 'gamecast', label: 'Press Box' },
       { view: 'rooting', label: 'Weekly Sweats' },
     ] },
@@ -40649,6 +40697,291 @@
       }
       if (e.key === '[' || e.key === ']') { e.preventDefault(); stepPage(e.key === ']' ? 1 : -1); }
     });
+  })();
+
+  // ---- Close Calls ------------------------------------------------------
+  // The start/sit hub on Game Day. For every league, the decisions that
+  // are actually close: bench players who would cost less than the margin
+  // to start, and starters who would cost less than the margin to bench,
+  // grouped by the positions that can trade slots with each other (a
+  // flex joins RB, WR and TE; a superflex adds QB). Above that, the
+  // lineup check: declared starters who are out, on bye or in an empty
+  // slot. Projections are each league's own scoring; matchup ranks use
+  // the house line, since they describe the defense, not a league.
+  (function () {
+    const view = document.querySelector('[data-view="decisions"]');
+    if (!view) return;
+    const marginSel = document.getElementById('ccMargin');
+    const statusEl = document.getElementById('ccStatus');
+    const alertsEl = document.getElementById('ccAlerts');
+    const bodyEl = document.getElementById('ccBody');
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const r1 = (x) => x == null ? null : Math.round(x * 10) / 10;
+    const ELIG = typeof SB_SLOT_ELIGIBLE !== 'undefined' ? SB_SLOT_ELIGIBLE : {
+      QB: ['QB'], RB: ['RB'], WR: ['WR'], TE: ['TE'], K: ['K'], DEF: ['DEF'],
+      FLEX: ['RB', 'WR', 'TE'], SUPER_FLEX: ['QB', 'RB', 'WR', 'TE'], WRRB_FLEX: ['RB', 'WR'], REC_FLEX: ['WR', 'TE'],
+    };
+    const nameOf = (p) => p ? (p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || (p.position === 'DEF' ? (p.team + ' D/ST') : '')) : '';
+    const ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+
+    // Greedy best lineup, slot by slot in league order -- the same rule as
+    // sbOptimalLineup, but with the projection passed in so a player can
+    // be forced in (a large bonus) or out (left out of the pool).
+    function bestLineup(pool, slots, pos, proj) {
+      const chosen = new Set(), bySlot = [];
+      let total = 0;
+      slots.forEach(slot => {
+        const el = ELIG[slot];
+        if (!el) return;
+        let best = null, bp = -Infinity;
+        pool.forEach(id => {
+          if (chosen.has(id) || !el.includes(pos[id])) return;
+          if (proj(id) > bp) { bp = proj(id); best = id; }
+        });
+        if (best != null) { chosen.add(best); total += bp; bySlot.push(best); }
+      });
+      return { ids: chosen, total };
+    }
+
+    // Positions that can swap places, joined through any slot that takes
+    // more than one of them.
+    function families(slots) {
+      const parent = {};
+      const find = (x) => { parent[x] = parent[x] || x; return parent[x] === x ? x : (parent[x] = find(parent[x])); };
+      slots.forEach(s => {
+        const el = ELIG[s];
+        if (!el) return;
+        el.forEach(p => { parent[find(p)] = find(el[0]); });
+      });
+      return find;
+    }
+
+    // Fantasy points allowed per game to each position, by defense, on the
+    // house line. Built from Sleeper's weekly stats (each row carries the
+    // opponent), weeks 1 through last week.
+    const dvpCache = {};
+    async function defenseRanks(season, week) {
+      const key = season + '_' + week;
+      if (dvpCache[key]) return dvpCache[key];
+      if (typeof window.sleeperGetWeekStats !== 'function' || typeof sbHouseScore !== 'function') return null;
+      const dict = window.__sleeperPlayerDict || {};
+      const sums = {};  // def -> pos -> { pts, games:Set }
+      const weeks = [];
+      for (let w = 1; w < week; w++) weeks.push(w);
+      await Promise.all(weeks.map(async (w) => {
+        const stats = await window.sleeperGetWeekStats(season, w).catch(() => ({}));
+        const meta = window.sleeperGetWeekStatsMeta ? window.sleeperGetWeekStatsMeta(season, w) : {};
+        Object.keys(stats || {}).forEach(id => {
+          const m = meta[id], p = dict[id];
+          if (!m || !m.opponent || !p) return;
+          const pos = p.position;
+          if (!['QB', 'RB', 'WR', 'TE'].includes(pos)) return;
+          const pts = sbHouseScore(id, stats[id], dict);
+          if (pts == null) return;
+          const def = String(m.opponent).replace(/^@/, '').toUpperCase();
+          const d = sums[def] = sums[def] || {};
+          const c = d[pos] = d[pos] || { pts: 0, games: new Set() };
+          c.pts += pts; c.games.add(w);
+        });
+      }));
+      const ranks = {};
+      ['QB', 'RB', 'WR', 'TE'].forEach(pos => {
+        const rows = Object.keys(sums).filter(d => sums[d][pos] && sums[d][pos].games.size)
+          .map(d => ({ d, ppg: sums[d][pos].pts / sums[d][pos].games.size }))
+          .sort((a, b) => b.ppg - a.ppg);
+        rows.forEach((r, i) => { (ranks[r.d] = ranks[r.d] || {})[pos] = { rank: i + 1, of: rows.length, ppg: r1(r.ppg) }; });
+      });
+      dvpCache[key] = ranks;
+      return ranks;
+    }
+
+    function impliedTotal(g, team) {
+      const o = g && g.odds;
+      if (!o || o.overUnder == null || !o.details) return null;
+      const m = /^([A-Z]{2,4})\s*(-?\d+(?:\.\d+)?)$/.exec(o.details.trim());
+      if (!m) return o.details === 'EVEN' ? r1(o.overUnder / 2) : null;
+      const fav = m[1] === 'WSH' ? 'WAS' : m[1], spread = Math.abs(Number(m[2]));
+      return r1(team === fav ? (o.overUnder + spread) / 2 : (o.overUnder - spread) / 2);
+    }
+
+    function analyzeLeague(entry, dict, espn, margin) {
+      const league = entry.league;
+      const slots = (league.roster_positions || []).filter(s => s !== 'BN' && s !== 'IR' && s !== 'TAXI');
+      const roster = (entry.allRosters || []).find(r => r.roster_id === entry.roster.roster_id) || entry.roster;
+      const pool = typeof sbStartablePlayers === 'function' ? sbStartablePlayers(roster) : (roster.players || []);
+      const pos = {}, P = {};
+      pool.forEach(id => {
+        pos[id] = dict[id] ? dict[id].position : null;
+        P[id] = Number(sbProjectionFor(id, null, league)) || 0;
+      });
+      const gameOf = (id) => dict[id] && dict[id].team ? espn[dict[id].team] : null;
+      const locked = (id) => { const g = gameOf(id); return !!(g && g.state && g.state !== 'pre'); };
+      const base = bestLineup(pool, slots, pos, id => P[id]);
+      const T = base.total;
+      const cost = {};
+      pool.forEach(id => {
+        if (!pos[id] || locked(id)) return;
+        if (base.ids.has(id)) {
+          cost[id] = T - bestLineup(pool.filter(x => x !== id), slots, pos, x => P[x]).total;
+        } else {
+          const forced = bestLineup(pool, slots, pos, x => x === id ? P[x] + 1e4 : P[x]);
+          if (!forced.ids.has(id)) return;   // no slot takes him
+          cost[id] = T - (forced.total - 1e4);
+        }
+      });
+      const fam = families(slots);
+      const groups = {};
+      Object.keys(cost).forEach(id => {
+        if (cost[id] > margin + 1e-9) return;
+        if (!base.ids.has(id) && P[id] <= 0) return;
+        const k = fam(pos[id]);
+        (groups[k] = groups[k] || []).push(id);
+      });
+      const declared = new Set(((entry.myMatchup && entry.myMatchup.starters) || []).filter(id => id && id !== '0'));
+      const out = [];
+      Object.keys(groups).forEach(k => {
+        const ids = groups[k];
+        const starters = ids.filter(id => base.ids.has(id));
+        if (!starters.length || starters.length === ids.length) return;
+        ids.sort((a, b) => P[b] - P[a]);
+        const n = ids.length, s = starters.length;
+        const lastIn = Math.min(...starters.map(id => P[id]));
+        const firstOut = Math.max(...ids.filter(id => !base.ids.has(id)).map(id => P[id]));
+        out.push({
+          label: s <= n - s ? `Start ${s} of ${n}` : `Sit ${n - s} of ${n}`,
+          positions: [...new Set(ids.map(id => pos[id]))],
+          gap: r1(lastIn - firstOut),
+          rows: ids.map(id => {
+            const p = dict[id] || {}, g = gameOf(id);
+            const k2 = (typeof SB_SIGMA_K !== 'undefined') ? (SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT) : 0.5;
+            return {
+              id, name: nameOf(p), pos: p.position, team: p.team, inj: p.injury_status || null,
+              proj: r1(P[id]), lo: r1(Math.max(0, P[id] * (1 - 0.84 * k2))), hi: r1(P[id] * (1 + 0.84 * k2)),
+              pick: base.ids.has(id), inLineup: declared.has(id), g,
+              implied: g ? impliedTotal(g, p.team) : null,
+            };
+          }),
+        });
+      });
+      out.sort((a, b) => a.gap - b.gap);
+
+      // Lineup check on what is actually set in Sleeper.
+      const alerts = [];
+      const starters = (entry.myMatchup && entry.myMatchup.starters) || [];
+      starters.forEach((id, i) => {
+        const slot = slots[i] || 'slot';
+        if (!id || id === '0') { alerts.push(`Empty ${slot.replace('SUPER_FLEX', 'SF')} slot`); return; }
+        const p = dict[id];
+        if (!p) return;
+        const g = gameOf(id);
+        if (locked(id)) return;
+        const st = p.injury_status;
+        if (!g) alerts.push(`${nameOf(p)} (${p.position}) has no game this week`);
+        else if (st && /^(Out|IR|PUP|Sus|NA|Doubtful)$/i.test(st)) alerts.push(`${nameOf(p)} is ${st}`);
+        else if (st && /^Questionable$/i.test(st) && g.when && new Date(g.when).getUTCHours() >= 20) alerts.push(`${nameOf(p)} is Questionable in a late game (${new Date(g.when).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}): have a pivot ready`);
+      });
+      return { entry, groups: out, alerts };
+    }
+
+    function rankCell(ranks, row) {
+      if (!ranks || !row.g || !row.g.oppAbbr || !['QB', 'RB', 'WR', 'TE'].includes(row.pos)) return '<span class="cc-dim">-</span>';
+      const r = ranks[row.g.oppAbbr] && ranks[row.g.oppAbbr][row.pos];
+      if (!r) return '<span class="cc-dim">-</span>';
+      const cls = r.rank <= 8 ? 'cc-good' : r.rank > r.of - 8 ? 'cc-bad' : '';
+      return `<span class="${cls}" title="${r.ppg} pts/g allowed to ${row.pos}">${ord(r.rank)}</span>`;
+    }
+
+    function rowHtml(row, ranks) {
+      const g = row.g;
+      const opp = g ? (g.homeAway === 'home' ? 'vs ' : '@ ') + (g.oppAbbr || '?') : 'BYE';
+      const kick = g && g.when ? new Date(g.when).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+      const wx = !g ? '' : g.indoor ? 'Dome' : g.weather ? [g.weather.summary, g.weather.tempF != null ? g.weather.tempF + '°' : null].filter(Boolean).join(' ') : '';
+      const tags = (row.pick ? '<span class="cc-tag cc-tag-pick">Best</span>' : '')
+        + (row.inLineup ? '<span class="cc-tag cc-tag-in">In lineup</span>' : '')
+        + (row.inj ? `<span class="cc-tag cc-tag-inj">${esc(row.inj)}</span>` : '');
+      return `<tr class="${row.pick ? 'cc-pick' : ''}">
+        <td class="cc-name"><a data-cc-player="${esc(row.id)}" data-name="${esc(row.name)}" data-team="${esc(row.team || '')}" data-pos="${esc(row.pos || '')}">${esc(row.name)}</a> <span class="cc-dim">${esc(row.pos || '')} ${esc(row.team || '')}</span>${tags}</td>
+        <td class="cc-num"><b>${row.proj}</b></td>
+        <td class="cc-num cc-dim">${row.lo}–${row.hi}</td>
+        <td>${esc(opp)}</td>
+        <td class="cc-num">${rankCell(ranks, row)}</td>
+        <td class="cc-num">${row.implied != null ? row.implied : '<span class="cc-dim">-</span>'}</td>
+        <td class="cc-num cc-dim">${g && g.odds ? esc([g.odds.details, g.odds.overUnder != null ? 'O/U ' + g.odds.overUnder : null].filter(Boolean).join(' · ')) : ''}</td>
+        <td class="cc-dim">${esc(kick)}</td>
+        <td class="cc-dim">${esc(wx)}</td>
+      </tr>`;
+    }
+
+    function draw(results, ranks) {
+      const alerts = [];
+      results.forEach(r => r.alerts.forEach(a => alerts.push(`<li><b>${esc(r.entry.league.name)}:</b> ${esc(a)}</li>`)));
+      alertsEl.innerHTML = alerts.length
+        ? `<div class="cc-alerts"><h3>Lineup check: ${alerts.length} to fix</h3><ul>${alerts.join('')}</ul></div>`
+        : (results.length ? '<div class="cc-clean">Lineup check: every declared starter has a game and no one is out.</div>' : '');
+      const withCalls = results.filter(r => r.groups.length);
+      if (!withCalls.length) {
+        bodyEl.innerHTML = `<div class="cc-empty">${results.length ? 'No close calls at this margin. Every lineup decision is clear by projection.' : 'Load your Sleeper leagues to see your close calls.'}</div>`;
+        return;
+      }
+      bodyEl.innerHTML = withCalls.map(r => `
+        <section class="cc-league">
+          <div class="cc-league-head"><h2>${esc(r.entry.league.name)}</h2><span>Week ${esc(r.entry.week)} · ${r.groups.length} decision${r.groups.length === 1 ? '' : 's'}</span></div>
+          ${r.groups.map((grp, gi) => `
+            <div class="cc-group">
+              <div class="cc-ask"><b>${esc(grp.label)} <span class="cc-dim">${esc(grp.positions.join('/'))} · ${grp.gap} pt edge</span></b>
+                <button type="button" data-cc-ask="${esc(r.entry.league.league_id)}:${gi}">Ask the Desk</button></div>
+              <div class="cc-table-wrap"><table class="cc-table">
+                <thead><tr><th>Player</th><th>Proj</th><th>Range</th><th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied team total">Team total</th><th>Line</th><th>Kickoff</th><th>Weather</th></tr></thead>
+                <tbody>${grp.rows.map(row => rowHtml(row, ranks)).join('')}</tbody>
+              </table></div>
+            </div>`).join('')}
+        </section>`).join('');
+      bodyEl._results = results;
+    }
+
+    let running = 0;
+    async function refresh() {
+      const my = ++running;
+      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster);
+      if (!entries.length) { draw([], null); statusEl.textContent = ''; return; }
+      statusEl.textContent = 'Loading…';
+      try {
+        const dict = window.sleeperGetPlayerDict ? await window.sleeperGetPlayerDict() : (window.__sleeperPlayerDict || {});
+        const week = entries[0].week, season = entries[0].league.season;
+        const espn = window.sleeperGetEspnGameData ? await window.sleeperGetEspnGameData(week, season).catch(() => ({})) : {};
+        const margin = Number(marginSel.value) || 3;
+        const results = entries.map(e => analyzeLeague(e, dict, espn || {}, margin));
+        if (my !== running) return;
+        draw(results, null);
+        statusEl.textContent = 'Loading matchup ranks…';
+        const ranks = await defenseRanks(season, week).catch(() => null);
+        if (my !== running) return;
+        draw(results, ranks);
+        statusEl.textContent = '';
+      } catch (e) {
+        statusEl.textContent = 'Could not build close calls: ' + (e && e.message || e);
+      }
+    }
+    window.__ccAnalyze = analyzeLeague;
+
+    bodyEl.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-cc-player]');
+      if (a && typeof window.openPlayerModalForId === 'function') {
+        window.openPlayerModalForId(a.dataset.ccPlayer, a.dataset.name, a.dataset.team, a.dataset.pos);
+        return;
+      }
+      const b = e.target.closest('[data-cc-ask]');
+      if (!b || typeof window.deskAskAdvisor !== 'function') return;
+      const [lid, gi] = b.dataset.ccAsk.split(':');
+      const r = (bodyEl._results || []).find(x => x.entry.league.league_id === lid);
+      const grp = r && r.groups[Number(gi)];
+      if (!grp) return;
+      const want = grp.label.startsWith('Start') ? grp.label.toLowerCase() : grp.label.toLowerCase();
+      window.deskAskAdvisor(`In ${r.entry.league.name}, ${want}: ${grp.rows.map(x => x.name).join(', ')}. Which should I start?`);
+    });
+    marginSel.addEventListener('change', refresh);
+    document.getElementById('ccRefresh').addEventListener('click', refresh);
+    document.addEventListener('desk:view', (e) => { if (e.detail === 'decisions') refresh(); });
   })();
 
 </script>
