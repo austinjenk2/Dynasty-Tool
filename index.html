@@ -18348,6 +18348,10 @@
   // (worst case, at 50%), which is finer than the whole numbers shown. A
   // fresh run happens whenever a live score changes, so every draw counts.
   const SB_BB_DRAWS = 2000;
+  // Draws for the run in progress. The luck figure, which prices you
+  // against every team in the league, runs with fewer (see
+  // sbProjectedLuck); your own matchup always gets the full count.
+  let sbBbDrawsNow = SB_BB_DRAWS;
   const sbBestBallSimCache = new Map();
 
   function sbBestBallPool(matchup, league, projMap, espnGameData, week) {
@@ -18413,17 +18417,18 @@
     if (!pool) return null;
     const slots = league.roster_positions.filter(s => s !== 'BN' && s !== 'IR' && s !== 'TAXI')
       .map(s => SB_SLOT_ELIGIBLE[s]).filter(Boolean);
-    const key = [league.league_id, week, matchup.roster_id,
+    const draws = sbBbDrawsNow;
+    const key = [draws, league.league_id, week, matchup.roster_id,
       pool.map(x => x.id + ':' + (x.fixed != null ? 'f' + x.fixed.toFixed(2) : x.mu.toFixed(2) + '/' + x.sd.toFixed(2) + '/' + x.floor.toFixed(2))).join(',')].join('|');
     if (sbBestBallSimCache.has(key)) return sbBestBallSimCache.get(key);
     const random = pool.filter(x => x.fixed == null);
     const eligible = slots.map(elig => Uint8Array.from(pool, x => elig.includes(x.pos) ? 1 : 0));
     const rng = sbBestBallRng(Number(matchup.roster_id || 1) * 2654435761 + Number(week || 0));
-    const totals = new Float64Array(SB_BB_DRAWS);
+    const totals = new Float64Array(draws);
     const vals = new Float64Array(pool.length);
     const used = new Uint8Array(pool.length);
     let sum = 0;
-    for (let d = 0; d < SB_BB_DRAWS; d++) {
+    for (let d = 0; d < draws; d++) {
       for (let i = 0; i < pool.length; i++) {
         const x = pool[i];
         if (x.fixed != null) { vals[i] = x.fixed; continue; }
@@ -18452,7 +18457,7 @@
       }
       totals[d] = t; sum += t;
     }
-    const out = { mean: sum / SB_BB_DRAWS, totals, live: random.length > 0 };
+    const out = { mean: sum / draws, totals, live: random.length > 0 };
     if (sbBestBallSimCache.size > 300) sbBestBallSimCache.clear();
     sbBestBallSimCache.set(key, out);
     return out;
@@ -18481,15 +18486,17 @@
     const op = sbBestBallSimulate(oppMatchup, league, projMap, espnGameData, week);
     if (!me || !op || (!me.live && !op.live)) return null;
     let wins = 0, s = 0, s2 = 0;
-    for (let d = 0; d < SB_BB_DRAWS; d++) {
+    const N = Math.min(me.totals.length, op.totals.length);
+    for (let d = 0; d < N; d++) {
       const m = me.totals[d] - op.totals[d];
       wins += m > 0 ? 1 : (m === 0 ? 0.5 : 0);
       s += m; s2 += m * m;
     }
     return {
-      winShare: wins / SB_BB_DRAWS,
+      draws: N,
+      winShare: wins / N,
       margin: me.mean - op.mean,
-      sdMargin: Math.sqrt(Math.max(0, s2 / SB_BB_DRAWS - (s / SB_BB_DRAWS) ** 2)),
+      sdMargin: Math.sqrt(Math.max(0, s2 / N - (s / N) ** 2)),
     };
   }
 
@@ -18509,7 +18516,7 @@
     const st = sbBestBallMatchupStats(myMatchup, oppMatchup, projMap, league, espnGameData, week);
     if (!st) return null;
     const { margin, sdMargin } = st;
-    const pr = Math.min(1 - 1 / (2 * SB_BB_DRAWS), Math.max(1 / (2 * SB_BB_DRAWS), st.winShare));
+    const pr = Math.min(1 - 1 / (2 * st.draws), Math.max(1 / (2 * st.draws), st.winShare));
     const z = sbNormalInv(pr);
     // A skewed margin can put the mean and the likely result on different
     // sides of zero; there no spread reproduces it, so use the plain one.
@@ -27477,41 +27484,47 @@
   const PP_BB_RUNS = 4000;
   const PP_BB_FIT_RUNS = 900;
   const PP_BB_FIT_PASSES = 8;
-  function ppBestBallWeek(playerIds, league, projMap, scale, runs) {
+  // A roster's best ball pool for the week: each scoring player's
+  // projection, spread factor and which lineup slots he can fill. Built on
+  // the page (it needs the player dictionary and the league's scoring);
+  // ppBestBallRun below is pure arithmetic over it, so it can also run in
+  // the simulation worker.
+  function ppBestBallPool(playerIds, league, projMap) {
     const dict = window.__sleeperPlayerDict;
     if (!dict || !league || !league.roster_positions) return null;
     const slots = league.roster_positions.filter(p => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
-    const pool = [];
+    const pos = [], proj = [], k = [];
     (playerIds || []).forEach(id => {
       if (!id || id === '0') return;
       const p = dict[id];
       if (!p || !p.position) return;
-      const proj = sbProjectionFor(id, projMap, league);
-      if (proj == null || !(proj > 0)) return;
-      const k = SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT;
-      const sd = scale * k * proj;
-      // Lognormal parameters for this mean and spread, precomputed per
-      // player rather than per draw.
-      const v = Math.log(1 + (sd * sd) / (proj * proj));
-      pool.push({ pos: p.position, mu: Math.log(proj) - v / 2, sigma: Math.sqrt(v) });
+      const pr = sbProjectionFor(id, projMap, league);
+      if (pr == null || !(pr > 0)) return;
+      pos.push(p.position);
+      proj.push(pr);
+      k.push(SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT);
     });
-    if (pool.length < slots.length) return null;
-    const np = pool.length;
-    const drawn = new Float64Array(np);
-    const used = new Uint8Array(np);
-    // Who can fill which slot, worked out once per call instead of looked
-    // up per player per slot per draw. Same draws, same order, same answer.
-    const elig = slots.map(s => SB_SLOT_ELIGIBLE[s])
-      .filter(Boolean)
-      .map(e => Uint8Array.from(pool, x => e.includes(x.pos) ? 1 : 0));
-    const mus = Float64Array.from(pool, x => x.mu), sigmas = Float64Array.from(pool, x => x.sigma);
+    const elig = slots.map(s => SB_SLOT_ELIGIBLE[s]).filter(Boolean)
+      .map(e => pos.map(x => e.includes(x) ? 1 : 0));
+    return { slotCount: slots.length, pos, proj, k, elig };
+  }
+  function ppBestBallRun(pool, scale, runs) {
+    if (!pool || pool.proj.length < pool.slotCount) return null;
+    const np = pool.proj.length;
+    // Lognormal parameters for this mean and spread, per player rather
+    // than per draw.
+    const mus = new Float64Array(np), sigmas = new Float64Array(np);
+    for (let i = 0; i < np; i++) {
+      const pr = pool.proj[i], sd = scale * pool.k[i] * pr;
+      const v = Math.log(1 + (sd * sd) / (pr * pr));
+      mus[i] = Math.log(pr) - v / 2; sigmas[i] = Math.sqrt(v);
+    }
+    const drawn = new Float64Array(np), used = new Uint8Array(np);
+    const elig = pool.elig;
     let sum = 0, sumSq = 0;
     const n = runs || PP_BB_RUNS;
     for (let it = 0; it < n; it++) {
-      for (let i = 0; i < np; i++) {
-        drawn[i] = Math.exp(mus[i] + sigmas[i] * ppRandNormal());
-        used[i] = 0;
-      }
+      for (let i = 0; i < np; i++) { drawn[i] = Math.exp(mus[i] + sigmas[i] * ppRandNormal()); used[i] = 0; }
       let total = 0;
       for (let s = 0; s < elig.length; s++) {
         const ok = elig[s];
@@ -27527,31 +27540,55 @@
     const mean = sum / n;
     return { mean, sd: Math.sqrt(Math.max(0, sumSq / n - mean * mean)) };
   }
+  function ppBestBallWeek(playerIds, league, projMap, scale, runs) {
+    return ppBestBallRun(ppBestBallPool(playerIds, league, projMap), scale, runs);
+  }
+
+  // The whole best ball fit for a league, step by step: the per-player
+  // spread scale fitted in PP_BB_FIT_PASSES proportional passes so the
+  // simulated team spread matches the league's real one, then every team's
+  // expected-maximum week at that scale. Yields between teams; the worker
+  // runs it straight through, the page pauses at each yield.
+  function* ppBestBallFitGen(pools, targetSd) {
+    if (!(targetSd > 0)) return { scale: null, results: null };
+    let scale = 0.6;
+    for (let pass = 0; pass < PP_BB_FIT_PASSES; pass++) {
+      let sum = 0, count = 0;
+      for (const pool of pools) {
+        yield 0;
+        const res = ppBestBallRun(pool, scale, PP_BB_FIT_RUNS);
+        if (res && res.sd > 0) { sum += res.sd; count++; }
+      }
+      if (!count) return { scale: null, results: null };
+      const avg = sum / count;
+      if (!(avg > 0)) return { scale: null, results: null };
+      scale *= targetSd / avg;
+      scale = Math.max(0.15, Math.min(2.5, scale));
+    }
+    const results = [];
+    for (const pool of pools) {
+      yield 0;
+      results.push(ppBestBallRun(pool, scale));
+    }
+    return { scale, results };
+  }
 
   // One scale for the league, fitted so simulated team variance matches
   // the variance this league's teams really show. Team sd scales close to
   // linearly in the per-player scale, so a handful of proportional passes
   // converges; it is capped because a league whose measured variance is
   // tiny should not drive the per-player spread to zero.
-  async function ppBestBallScale(rosters, league, projMap, targetSd) {
-    if (!(targetSd > 0)) return null;
-    let scale = 0.6;
-    for (let pass = 0; pass < PP_BB_FIT_PASSES; pass++) {
-      let sum = 0, count = 0;
-      // A pass is about 11,000 simulated lineups; let the page breathe
-      // between them rather than freezing through all eight.
-      for (const r of rosters) {
-        await ppYield();
-        const res = ppBestBallWeek(sbStartablePlayers(r), league, projMap, scale, PP_BB_FIT_RUNS);
-        if (res && res.sd > 0) { sum += res.sd; count++; }
-      }
-      if (!count) return null;
-      const avg = sum / count;
-      if (!(avg > 0)) return null;
-      scale *= targetSd / avg;
-      scale = Math.max(0.15, Math.min(2.5, scale));
-    }
-    return scale;
+  // Run the fit in the simulation worker, or on the page in pieces.
+  async function ppBestBallFitAsync(pools, targetSd) {
+    try {
+      const r = await ppWorkerCall({ kind: 'bbfit', pools, targetSd, rng: [ppRandState, ppSpareNormal] });
+      ppRandState = r.rng[0]; ppSpareNormal = r.rng[1];
+      return r.out;
+    } catch (err) { /* no worker: on the page */ }
+    const it = ppBestBallFitGen(pools, targetSd);
+    let step = it.next();
+    while (!step.done) { await ppYield(); step = it.next(); }
+    return step.value;
   }
 
   // Which division each roster is in, but only for a league actually
@@ -27866,14 +27903,14 @@
     let bbScale = null;
     const bbById = {};
     if (isBestBall && window.sbTeamOptimalProjection) {
-      bbScale = await ppBestBallScale(rosters, league, bbWeekMap, leagueSd);
+      const bbPools = rosters.map(r => ppBestBallPool(sbStartablePlayers(r), league, bbWeekMap));
+      const bbFit = await ppBestBallFitAsync(bbPools, leagueSd);
+      bbScale = bbFit.scale;
       if (bbScale != null) {
-        // 4,000 lineups a team: one team per turn, so the page stays live.
-        for (const r of rosters) {
-          await ppYield();
-          const res = ppBestBallWeek(sbStartablePlayers(r), league, bbWeekMap, bbScale);
+        rosters.forEach((r, i) => {
+          const res = bbFit.results[i];
           if (res && res.mean > 0) bbById[r.roster_id] = res;
-        }
+        });
         // All or nothing: a league where only some teams got the best ball
         // treatment would rank a simulated-maximum level against a
         // projected-lineup one, which is worse than using either.
@@ -28415,15 +28452,25 @@
     if (ppWorker || ppWorkerBroken) return ppWorker;
     try {
       const fns = [ppSeedRandom, ppRandom, ppRandNormal, sbNormalCdf, sbWinProbability,
-        ppSeasonOutcome, ppPlayoffField, ppBracketOrder, ppRunSimsGen].map(f => f.toString()).join('\n');
+        ppSeasonOutcome, ppPlayoffField, ppBracketOrder, ppRunSimsGen,
+        ppBestBallRun, ppBestBallFitGen].map(f => f.toString()).join('\n');
       const src = [
         'let ppRandState = 0x9e3779b9, ppSpareNormal = null;',
         `const PP_SIM_RUNS = ${JSON.stringify(PP_SIM_RUNS)}, PP_LEVERAGE_RUNS = ${JSON.stringify(PP_LEVERAGE_RUNS)};`,
         `const SB_SIGMA_FALLBACK = ${JSON.stringify(SB_SIGMA_FALLBACK)}, PP_SIM_YIELD_EVERY = ${JSON.stringify(PP_SIM_YIELD_EVERY)};`,
+        `const PP_BB_RUNS = ${JSON.stringify(PP_BB_RUNS)}, PP_BB_FIT_RUNS = ${JSON.stringify(PP_BB_FIT_RUNS)}, PP_BB_FIT_PASSES = ${JSON.stringify(PP_BB_FIT_PASSES)};`,
         fns,
         'onmessage = (e) => {',
         '  const { id, ctx, forced } = e.data;',
         '  try {',
+        '    if (e.data.kind === "bbfit") {',
+        '      ppRandState = e.data.rng[0]; ppSpareNormal = e.data.rng[1];',
+        '      const g = ppBestBallFitGen(e.data.pools, e.data.targetSd);',
+        '      let s = g.next();',
+        '      while (!s.done) s = g.next();',
+        '      postMessage({ id, out: s.value, rng: [ppRandState, ppSpareNormal] });',
+        '      return;',
+        '    }',
         '    const it = ppRunSimsGen(ctx, forced);',
         '    let step = it.next();',
         '    while (!step.done) step = it.next();',
@@ -28454,14 +28501,18 @@
     }
     return ppWorker;
   }
-  function ppRunSimsInWorker(ctx, forced) {
+  function ppWorkerCall(payload) {
     const w = ppGetWorker();
     if (!w) return Promise.reject(new Error('no worker'));
     const id = ++ppWorkerSeq;
     return new Promise((resolve, reject) => {
       ppWorkerWaiting.set(id, { resolve, reject });
-      w.postMessage({ id, ctx, forced: forced || null });
+      try { w.postMessage(Object.assign({ id }, payload)); }
+      catch (err) { ppWorkerWaiting.delete(id); reject(err); }
     });
+  }
+  function ppRunSimsInWorker(ctx, forced) {
+    return ppWorkerCall({ ctx, forced: forced || null });
   }
   window.__ppWorkerState = () => ({ running: !!ppWorker, broken: ppWorkerBroken });
 
@@ -34331,13 +34382,21 @@
     const others = all.filter(m => m && m.roster_id != null && m.roster_id !== myMatchup.roster_id);
     if (others.length < 2) return null;
     let earned = 0, n = 0;
-    others.forEach(m => {
-      const t = sbMatchupProjectedTotal(m, projMap, entry.league, espnGameData, week);
-      if (!Number.isFinite(t)) return;
-      const sig = sbMatchupSigma(myMatchup, m, projMap, entry.league, espnGameData, week);
-      earned += sbWinPctExact(myProj - t, sig) / 100;
-      n++;
-    });
+    // A rough figure across a whole league: best ball sides are simulated
+    // with 400 draws here rather than 2,000, which keeps an 18-league Slate
+    // from simulating every team in full inside one redraw.
+    sbBbDrawsNow = 400;
+    try {
+      others.forEach(m => {
+        const t = sbMatchupProjectedTotal(m, projMap, entry.league, espnGameData, week);
+        if (!Number.isFinite(t)) return;
+        const sig = sbMatchupSigma(myMatchup, m, projMap, entry.league, espnGameData, week);
+        earned += sbWinPctExact(myProj - t, sig) / 100;
+        n++;
+      });
+    } finally {
+      sbBbDrawsNow = SB_BB_DRAWS;
+    }
     if (n < 2) return null;
     const actualSig = sbMatchupSigma(myMatchup, all.find(m => m && m.matchup_id === myMatchup.matchup_id && m.roster_id !== myMatchup.roster_id) || null,
       projMap, entry.league, espnGameData, week);
