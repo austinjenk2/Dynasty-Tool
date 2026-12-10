@@ -14062,6 +14062,28 @@
   // Showing a page and running everything waiting on it took ~240ms in one
   // go, which the browser counts against the click. A second click before
   // the first page draws simply wins.
+  // ---- Keeping pages built -----------------------------------------
+  // A page that redraws itself every time it is opened now only does so
+  // when something it depends on has changed since it was last drawn: a
+  // sync landed, the playoff model rebuilt, or a setting changed. A page's
+  // own controls redraw it directly, so they are unaffected; this only
+  // skips the redraw of coming back to a page whose data has not moved.
+  window.__deskDataVersion = window.__deskDataVersion || 0;
+  function deskDataChanged() { window.__deskDataVersion++; }
+  window.deskDataChanged = deskDataChanged;
+  const deskDrawnAt = {};
+  function deskFresh(view) {
+    if (deskDrawnAt[view] === window.__deskDataVersion) return true;
+    deskDrawnAt[view] = window.__deskDataVersion;
+    return false;
+  }
+  window.deskFresh = deskFresh;
+  // Any change made on the Settings page (leagues hidden, co-managed
+  // teams, tanking teams, scoring) can move every other page.
+  document.addEventListener('change', (e) => {
+    if (e.target && e.target.closest && e.target.closest('[data-view="settings"]')) deskDataChanged();
+  }, true);
+
   let deskShowToken = 0;
   function deskShow(view, sectionId, opts) {
     deskOpenView = view;
@@ -20973,7 +20995,7 @@
     // sync had already built. The stale Slates underneath had the same
     // cause: renderRootingSlates runs at the end of this render.
     document.addEventListener('desk:view', (e) => {
-      if (e.detail === 'rooting') {
+      if (e.detail === 'rooting' && !window.deskFresh('rooting')) {
         renderRealRootingGuide(window.__rgSelectedWeek || undefined);
       }
     });
@@ -22156,6 +22178,7 @@
         // inside the call below -- but if that render bails for any reason
         // the chip would sit blank with no explanation, so it is put into
         // its idle state first and overwritten a moment later.
+        if (window.deskDataChanged) window.deskDataChanged();
         if (window.sbSetWeekSwing) window.sbSetWeekSwing(null);
         if (window.renderRealRootingGuide) window.renderRealRootingGuide(window.__rgSelectedWeek || undefined);
         // Everything else is a page repainting itself, so it goes through
@@ -22191,6 +22214,7 @@
         // the real numbers.
         if (window.ppBuildPickModels) {
           window.ppBuildPickModels(() => {
+            if (window.deskDataChanged) window.deskDataChanged();
             if (window.renderRealTankingTracker) window.renderRealTankingTracker();
             if (window.renderRealDashboard) window.renderRealDashboard();
             if (window.renderRosterValueRanks) window.renderRosterValueRanks();
@@ -34109,6 +34133,8 @@
     catch (e) { return new Set(); }
   }
   function sbSaveTankList(set) {
+    // Contending vs. rebuilding changes trade ideas, odds and more.
+    if (window.deskDataChanged) window.deskDataChanged();
     try { localStorage.setItem(SB_TANK_KEY, JSON.stringify(Array.from(set))); } catch (e) {}
   }
 
@@ -36643,7 +36669,7 @@
     // week's matchups per league and there is no reason to do that before
     // anyone has opened the page.
     document.addEventListener('desk:view', (e) => {
-      if (e.detail === 'tanking') renderRealTankingTracker().catch(() => {});
+      if (e.detail === 'tanking' && !window.deskFresh('tanking')) renderRealTankingTracker().catch(() => {});
     });
   })();
 
@@ -37014,7 +37040,7 @@
       draw();
     });
     document.addEventListener('desk:view', (e) => {
-      if (e.detail === 'stathub') refresh();
+      if (e.detail === 'stathub' && !window.deskFresh('stathub')) refresh();
     });
     fillSeasons();
     fillWeeks();
@@ -37598,7 +37624,7 @@
       state.pos = b.dataset.pos;
       draw();
     });
-    document.addEventListener('desk:view', (e) => { if (e.detail === 'margin') refresh(); });
+    document.addEventListener('desk:view', (e) => { if (e.detail === 'margin' && !window.deskFresh('margin')) refresh(); });
     fillSeasons();
     fillScoringOptions();
   })();
@@ -37973,7 +37999,7 @@
         + (res.partner ? `<br>${esc(res.partner.name)}: playoffs ${f(res.partner.before, 'playoff_pct')} &rarr; <b>${f(res.partner.after, 'playoff_pct')}</b>` : '');
     });
     leagueSel.addEventListener('change', render);
-    document.addEventListener('desk:view', (e) => { if (e.detail === 'ideas') render(); });
+    document.addEventListener('desk:view', (e) => { if (e.detail === 'ideas' && !window.deskFresh('ideas')) render(); });
     window.renderTradeIdeas = render;
   })();
 
@@ -38468,7 +38494,7 @@
       const p = c && (window.__sleeperPlayerDict || {})[c.dataset.playerId];
       if (p && window.openPlayerModalForId) window.openPlayerModalForId(c.dataset.playerId, p.full_name, p.team, p.position);
     });
-    document.addEventListener('desk:view', (e) => { if (e.detail === 'movers') render(); });
+    document.addEventListener('desk:view', (e) => { if (e.detail === 'movers' && !window.deskFresh('movers')) render(); });
     window.renderMovers = render;
   })();
 
@@ -38748,7 +38774,7 @@
     window.renderRealRankings = renderRealRankings;
 
     document.addEventListener('desk:view', (e) => {
-      if (e.detail === 'rankings') renderRealRankings();
+      if (e.detail === 'rankings' && !window.deskFresh('rankings')) renderRealRankings();
     });
   })();
 
@@ -39632,7 +39658,7 @@
     });
 
     document.addEventListener('desk:view', (ev) => {
-      if (ev.detail === 'playoff') renderRealPlayoffPicture();
+      if (ev.detail === 'playoff' && !window.deskFresh('playoff')) renderRealPlayoffPicture();
     });
   })();
 
