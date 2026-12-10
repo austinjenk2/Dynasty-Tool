@@ -14057,12 +14057,26 @@
       ).join('');
   }
 
-  function deskShow(view, sectionId) {
+  // opts.defer (a click in the nav): highlight the tab now and show and
+  // draw the page on the next frame, so the click itself answers at once.
+  // Showing a page and running everything waiting on it took ~240ms in one
+  // go, which the browser counts against the click. A second click before
+  // the first page draws simply wins.
+  let deskShowToken = 0;
+  function deskShow(view, sectionId, opts) {
     deskOpenView = view;
     deskActiveSection = sectionId || deskSectionForView[view] || deskActiveSection;
     deskLastViewInSection[deskActiveSection] = view;
-    views.forEach(v => v.classList.toggle('is-active', v.dataset.view === view));
     deskRenderNav();
+    const token = ++deskShowToken;
+    if (opts && opts.defer) {
+      requestAnimationFrame(() => setTimeout(() => { if (token === deskShowToken) deskShowNow(view); }, 0));
+      return;
+    }
+    deskShowNow(view);
+  }
+  function deskShowNow(view) {
+    views.forEach(v => v.classList.toggle('is-active', v.dataset.view === view));
     deskFlushView(view);
     // Pages used to hang their "render me when my tab is clicked" logic off
     // the tab element itself. Tabs are rebuilt now, so they listen for this
@@ -14080,13 +14094,13 @@
       const sec = DESK_SECTIONS.find(x => x.id === tab.dataset.navSection);
       if (!sec) return;
       const last = deskLastViewInSection[sec.id];
-      deskShow((last && sec.pages.some(p => p.view === last)) ? last : sec.pages[0].view, sec.id);
+      deskShow((last && sec.pages.some(p => p.view === last)) ? last : sec.pages[0].view, sec.id, { defer: true });
     });
   }
   if (subsectionNav) {
     subsectionNav.addEventListener('click', (e) => {
       const tab = e.target.closest('[data-nav-view]');
-      if (tab) deskShow(tab.dataset.navView, deskActiveSection);
+      if (tab) deskShow(tab.dataset.navView, deskActiveSection, { defer: true });
     });
   }
 
