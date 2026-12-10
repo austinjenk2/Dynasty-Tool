@@ -5382,7 +5382,8 @@
   .cc-ask button { border:1px solid var(--border); background:transparent; color:var(--navy); border-radius:6px; padding:3px 10px; font:inherit; font-size:13px; cursor:pointer; }
   .cc-table-wrap { overflow-x:auto; }
   .cc-table { width:100%; min-width:900px; border-collapse:collapse; font-size:13px; table-layout:fixed; }
-  .cc-table th:nth-child(1) { width:28%; } .cc-table th:nth-child(2) { width:6%; } .cc-table th:nth-child(3) { width:9%; } .cc-table th:nth-child(4) { width:7%; } .cc-table th:nth-child(5) { width:8%; } .cc-table th:nth-child(6) { width:9%; } .cc-table th:nth-child(7) { width:13%; }
+  .cc-table th:nth-child(1) { width:25%; } .cc-table th:nth-child(2), .cc-table th:nth-child(3), .cc-table th:nth-child(4) { width:6%; } .cc-table th:nth-child(5) { width:9%; } .cc-table th:nth-child(6) { width:7%; } .cc-table th:nth-child(7) { width:7%; } .cc-table th:nth-child(8) { width:8%; } .cc-table th:nth-child(9) { width:12%; }
+  .cc-table { min-width:1000px; }
   .cc-table td { overflow:hidden; text-overflow:ellipsis; }
   .cc-table th { text-align:left; color:var(--faint); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:4px 6px; white-space:nowrap; }
   .cc-table td { padding:6px; border-top:1px solid var(--border-soft); white-space:nowrap; vertical-align:middle; }
@@ -7004,7 +7005,9 @@
     </div>
     <div class="sh-toolbar">
       <label class="sh-field"><span>Within</span><select id="ccMargin"><option value="1">1 pt</option><option value="2">2 pts</option><option value="3" selected>3 pts</option><option value="5">5 pts</option></select></label>
+      <label class="sh-field"><span>Projection</span><select id="ccSource"><option value="sleeper">Sleeper</option><option value="vegas">Vegas props</option><option value="desk">Desk (blend)</option></select></label>
       <button type="button" class="cc-refresh" id="ccRefresh">Refresh</button>
+      <button type="button" class="cc-refresh" id="ccProps">Load Vegas props</button>
       <span class="cc-status" id="ccStatus"></span>
     </div>
     <div id="ccAlerts"></div>
@@ -40706,6 +40709,121 @@
     });
   })();
 
+  // ---- Vegas props -> fantasy points ------------------------------------
+  // /api/props returns, per player, the consensus line and the fair chance
+  // of the over for pass yards, pass TDs, rush yards, receptions and
+  // receiving yards, and the fair chance of an anytime touchdown. This
+  // turns that into an expected stat line and scores it like any other.
+  //
+  // Yards: a normal around the line, so the mean moves off the line by as
+  // much as the price leans (a -150 over is above the line). The line is
+  // a median and yardage skews right, so the mean sits a little higher.
+  // Counts (receptions, pass TDs): Poisson, solved for the mean that gives
+  // the over its price. Touchdowns: the anytime price is the chance of at
+  // least one, P = 1 - e^-λ, so the expected count is λ = -ln(1 - P),
+  // which is more than P because two-touchdown games count twice.
+  // Anything the props do not cover (interceptions, rushing for a
+  // receiver, a back with no receiving line) comes from Sleeper's own
+  // projection, so the line is complete either way.
+  const deskProps = (function () {
+    const STORE = 'deskVegasProps_v1';
+    function erf(x) {
+      const t = 1 / (1 + 0.3275911 * Math.abs(x));
+      const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+      return x >= 0 ? y : -y;
+    }
+    const phi = (z) => 0.5 * (1 + erf(z / Math.SQRT2));
+    function invPhi(p) {
+      p = Math.min(0.995, Math.max(0.005, p));
+      let lo = -4, hi = 4;
+      for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (phi(m) < p) lo = m; else hi = m; }
+      return (lo + hi) / 2;
+    }
+    function poissonOver(lambda, line) {
+      // P(X > line) for a half-point line, i.e. P(X >= floor(line) + 1).
+      const k = Math.floor(line);
+      let term = Math.exp(-lambda), cdf = term;
+      for (let i = 1; i <= k; i++) { term *= lambda / i; cdf += term; }
+      return 1 - cdf;
+    }
+    function poissonMean(line, pOver) {
+      let lo = 0.01, hi = 40;
+      for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (poissonOver(m, line) < pOver) lo = m; else hi = m; }
+      return (lo + hi) / 2;
+    }
+    const YD_SD = { pass_yds: 0.22, rush_yds: 0.45, reception_yds: 0.5 };
+    const YD_SKEW = { pass_yds: 0.01, rush_yds: 0.05, reception_yds: 0.06 };
+    function yards(m, key) {
+      const sd = Math.max(8, m.line * YD_SD[key]);
+      return Math.max(0, m.line * (1 + YD_SKEW[key]) + sd * invPhi(m.pOver));
+    }
+    // Props for one player -> the stat line Sleeper's scorer reads.
+    function toStats(props, pos, sleeper) {
+      const s = Object.assign({}, sleeper || {});
+      ['pts_ppr', 'pts_half_ppr', 'pts_std'].forEach(k => delete s[k]);
+      let used = 0;
+      if (props.pass_yds) { s.pass_yd = yards(props.pass_yds, 'pass_yds'); used++; }
+      if (props.pass_tds) { s.pass_td = poissonMean(props.pass_tds.line, props.pass_tds.pOver); used++; }
+      if (props.rush_yds) { s.rush_yd = yards(props.rush_yds, 'rush_yds'); used++; }
+      if (props.receptions) { s.rec = poissonMean(props.receptions.line, props.receptions.pOver); used++; }
+      if (props.reception_yds) { s.rec_yd = yards(props.reception_yds, 'reception_yds'); used++; }
+      if (props.anytime_td && props.anytime_td.p > 0) {
+        const lambda = -Math.log(1 - Math.min(0.97, props.anytime_td.p));
+        const rt = Number(s.rush_td) || 0, ct = Number(s.rec_td) || 0;
+        const rushShare = rt + ct > 0 ? rt / (rt + ct) : (pos === 'RB' || pos === 'QB' ? (pos === 'QB' ? 1 : 0.8) : 0.03);
+        s.rush_td = lambda * rushShare;
+        s.rec_td = lambda * (1 - rushShare);
+        used++;
+      }
+      if (s.rec != null && s.rec_yd == null) s.rec_yd = 0;
+      if (s.rush_yd == null && s.rush_att != null) s.rush_yd = 0;
+      return used ? s : null;
+    }
+    const norm = (n) => String(n || '').toLowerCase().replace(/[.'’-]/g, '').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/\s+/g, ' ').trim();
+    // Match prop names to Sleeper ids among the two teams in each game.
+    function match(games, dict) {
+      const byTeam = {};
+      Object.keys(dict || {}).forEach(id => {
+        const p = dict[id];
+        if (!p || !p.team || !['QB', 'RB', 'WR', 'TE'].includes(p.position)) return;
+        (byTeam[p.team] = byTeam[p.team] || []).push(id);
+      });
+      const out = {};
+      (games || []).forEach(g => {
+        const cands = [].concat(byTeam[g.home] || [], byTeam[g.away] || []);
+        const idx = {};
+        cands.forEach(id => {
+          const p = dict[id];
+          const n = norm(p.full_name || [p.first_name, p.last_name].join(' '));
+          (idx[n] = idx[n] || []).push(id);
+        });
+        Object.keys(g.players || {}).forEach(name => {
+          const hit = idx[norm(name)];
+          if (hit && hit.length === 1) out[hit[0]] = g.players[name];
+        });
+      });
+      return out;
+    }
+    function load() { try { return JSON.parse(localStorage.getItem(STORE) || '{}'); } catch (e) { return {}; } }
+    function saved(weekKey) { return load()[weekKey] || null; }
+    async function fetchWeek(weekKey) {
+      const r = await fetch('/api/props');
+      const data = await r.json().catch(() => ({ error: 'Bad response' }));
+      if (!r.ok || data.error) throw new Error(data.error || ('HTTP ' + r.status));
+      if (data.mode !== 'live') return data;
+      // Every week's lines are kept: the free plan has no history, and
+      // these are what Desk projections will be graded against.
+      const all = load();
+      all[weekKey] = data;
+      const keys = Object.keys(all).sort();
+      while (keys.length > 40) delete all[keys.shift()];
+      try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) {}
+      return data;
+    }
+    return { toStats, match, saved, fetchWeek, poissonMean, yards };
+  })();
+  window.__deskProps = deskProps;
+
   // ---- Close Calls ------------------------------------------------------
   // The start/sit hub on Game Day. For every league, the decisions that
   // are actually close: bench players who would cost less than the margin
@@ -40812,16 +40930,23 @@
       return r1((FIX[team] || team) === fav ? (o.overUnder + spread) / 2 : (o.overUnder - spread) / 2);
     }
 
-    function analyzeLeague(entry, dict, espn, margin) {
+    function analyzeLeague(entry, dict, espn, margin, props, source) {
       const league = entry.league;
       const bestBall = !!(league.settings && league.settings.best_ball);
       const slots = (league.roster_positions || []).filter(s => s !== 'BN' && s !== 'IR' && s !== 'TAXI');
       const roster = (entry.allRosters || []).find(r => r.roster_id === entry.roster.roster_id) || entry.roster;
       const pool = typeof sbStartablePlayers === 'function' ? sbStartablePlayers(roster) : (roster.players || []);
-      const pos = {}, P = {};
+      const pos = {}, P = {}, SL = {}, VG = {};
+      const sleeperStats = window.__sleeperProjectionStats || {};
       pool.forEach(id => {
         pos[id] = dict[id] ? dict[id].position : null;
-        P[id] = Number(sbProjectionFor(id, null, league)) || 0;
+        SL[id] = Number(sbProjectionFor(id, null, league)) || 0;
+        const st = props && props[id] ? deskProps.toStats(props[id], pos[id], sleeperStats[id]) : null;
+        if (st) VG[id] = Number(sbProjectionFor(id, { __statsMap: { [id]: st } }, league)) || 0;
+        // Desk blend: half Sleeper, half the market, where there is one.
+        P[id] = source === 'vegas' && VG[id] != null ? VG[id]
+          : source === 'desk' && VG[id] != null ? (SL[id] + VG[id]) / 2
+          : SL[id];
       });
       const gameOf = (id) => dict[id] && dict[id].team ? espn[dict[id].team] : null;
       const locked = (id) => { const g = gameOf(id); return !!(g && g.state && g.state !== 'pre'); };
@@ -40886,7 +41011,7 @@
             const k2 = (typeof SB_SIGMA_K !== 'undefined') ? (SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT) : 0.5;
             return {
               id, name: nameOf(p), pos: p.position, team: p.team, inj: p.injury_status || null,
-              proj: r1(P[id]), lo: r1(Math.max(0, P[id] * (1 - 0.84 * k2))), hi: r1(P[id] * (1 + 0.84 * k2)),
+              proj: r1(P[id]), sleeper: r1(SL[id]), vegas: VG[id] != null ? r1(VG[id]) : null, lo: r1(Math.max(0, P[id] * (1 - 0.84 * k2))), hi: r1(P[id] * (1 + 0.84 * k2)),
               pick: base.ids.has(id), inLineup: declared.has(id), g,
               implied: g ? impliedTotal(g, p.team) : null,
             };
@@ -40937,6 +41062,8 @@
       return `<tr class="${row.pick ? 'cc-pick' : ''}">
         <td class="cc-name"><a data-cc-player="${esc(row.id)}" data-name="${esc(row.name)}" data-team="${esc(row.team || '')}" data-pos="${esc(row.pos || '')}">${esc(row.name)}</a> <span class="cc-dim">${esc(row.pos || '')} ${esc(row.team || '')}</span>${tags}</td>
         <td class="cc-num"><b>${row.proj}</b></td>
+        <td class="cc-num">${row.vegas != null ? row.vegas : '<span class="cc-dim">-</span>'}</td>
+        <td class="cc-num cc-dim">${row.sleeper}</td>
         <td class="cc-num cc-dim">${row.lo}–${row.hi}</td>
         <td>${esc(opp)}</td>
         <td class="cc-num">${rankCell(ranks, row)}</td>
@@ -40967,7 +41094,7 @@
               <div class="cc-ask"><div><span class="cc-slot">${esc(grp.title)}</span><b>${esc(grp.label)}</b> <span class="cc-dim">${grp.gap} pt edge</span></div>
                 <button type="button" data-cc-ask="${esc(r.entry.league.league_id)}:${gi}">Ask the Desk</button></div>
               <div class="cc-table-wrap"><table class="cc-table">
-                <thead><tr><th>Player</th><th>Proj</th><th>Range</th><th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied points for his team: (over/under ± spread) ÷ 2">Vegas implied</th><th>Line</th><th>Kickoff</th><th>Weather</th></tr></thead>
+                <thead><tr><th>Player</th><th>Proj</th><th title="Fantasy points from Vegas player props in this league's scoring">Vegas</th><th>Sleeper</th><th>Range</th><th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied points for his team: (over/under ± spread) ÷ 2">Vegas implied</th><th>Line</th><th>Kickoff</th><th>Weather</th></tr></thead>
                 <tbody>${grp.rows.map(row => rowHtml(row, ranks)).join('')}</tbody>
               </table></div>
             </div>`).join('')}
@@ -40975,7 +41102,20 @@
       bodyEl._results = results;
     }
 
-    let running = 0;
+    let running = 0, propsNote = '';
+    const sourceSel = document.getElementById('ccSource');
+    sourceSel.addEventListener('change', refresh);
+    // Spends Odds API credits (about 96 a full week), so only on a click.
+    document.getElementById('ccProps').addEventListener('click', async () => {
+      const e0 = Object.values(window.sleeperLeagueData || {}).find(e => e && e.league);
+      if (!e0) return;
+      statusEl.textContent = 'Fetching Vegas props…';
+      try {
+        const d = await deskProps.fetchWeek(e0.league.season + '_' + e0.week);
+        if (d.mode === 'off') { statusEl.textContent = 'Vegas props are off: add ODDS_API_KEY to the Vercel project.'; return; }
+        refresh();
+      } catch (err) { statusEl.textContent = 'Vegas props failed: ' + (err && err.message || err); }
+    });
     async function refresh() {
       const my = ++running;
       // Leagues unchecked under Tanking Teams / Irrelevant Leagues on The
@@ -40990,14 +41130,18 @@
         const week = entries[0].week, season = entries[0].league.season;
         const espn = window.sleeperGetEspnGameData ? await window.sleeperGetEspnGameData(week, season).catch(() => ({})) : {};
         const margin = Number(marginSel.value) || 3;
-        const results = entries.map(e => analyzeLeague(e, dict, espn || {}, margin));
+        const weekKey = season + '_' + week;
+        const saved = deskProps.saved(weekKey);
+        const props = saved && saved.games ? deskProps.match(saved.games, dict) : null;
+        propsNote = saved && saved.games ? `Vegas props from ${new Date(saved.fetched_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} · ${Object.keys(props).length} players${saved.credits_remaining != null ? ' · ' + saved.credits_remaining + ' credits left' : ''}` : 'No Vegas props loaded for this week';
+        const results = entries.map(e => analyzeLeague(e, dict, espn || {}, margin, props, sourceSel.value));
         if (my !== running) return;
         draw(results, null);
         statusEl.textContent = 'Loading matchup ranks…';
         const ranks = await defenseRanks(season, week).catch(() => null);
         if (my !== running) return;
         draw(results, ranks);
-        statusEl.textContent = '';
+        statusEl.textContent = propsNote;
       } catch (e) {
         statusEl.textContent = 'Could not build close calls: ' + (e && e.message || e);
       }
