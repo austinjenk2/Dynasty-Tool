@@ -5363,7 +5363,12 @@
   [data-view="decisions"] .cc-status { color:var(--muted); font-size:13px; }
   .cc-alerts { border:1px solid var(--red); background:var(--red-bg); border-radius:8px; padding:10px 14px; margin:12px 0; }
   .cc-alerts h3 { margin:0 0 6px; font-size:14px; color:var(--red); text-transform:uppercase; letter-spacing:.04em; }
-  .cc-alerts ul { margin:0; padding-left:18px; }
+  .cc-alerts ul { margin:4px 0 0; padding-left:18px; }
+  .cc-alert-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:10px; }
+  .cc-alert-league { background:var(--surface); border:1px solid var(--border-soft); border-radius:6px; padding:8px 10px; }
+  .cc-alert-league b { font-size:14px; }
+  .cc-slot { display:inline-block; min-width:44px; text-align:center; background:var(--ink); color:var(--surface); font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; border-radius:4px; padding:2px 7px; margin-right:8px; vertical-align:1px; }
+  .cc-group + .cc-group { border-top:2px solid var(--border); }
   .cc-alerts li { margin:2px 0; font-size:14px; }
   .cc-clean { color:var(--green); font-size:14px; margin:12px 0; }
   .cc-league { border:1px solid var(--border); background:var(--surface); border-radius:10px; margin:14px 0; overflow:hidden; }
@@ -5376,7 +5381,9 @@
   .cc-ask b { font-size:15px; }
   .cc-ask button { border:1px solid var(--border); background:transparent; color:var(--navy); border-radius:6px; padding:3px 10px; font:inherit; font-size:13px; cursor:pointer; }
   .cc-table-wrap { overflow-x:auto; }
-  .cc-table { width:100%; border-collapse:collapse; font-size:13px; }
+  .cc-table { width:100%; min-width:900px; border-collapse:collapse; font-size:13px; table-layout:fixed; }
+  .cc-table th:nth-child(1) { width:28%; } .cc-table th:nth-child(2) { width:6%; } .cc-table th:nth-child(3) { width:9%; } .cc-table th:nth-child(4) { width:7%; } .cc-table th:nth-child(5) { width:8%; } .cc-table th:nth-child(6) { width:9%; } .cc-table th:nth-child(7) { width:13%; }
+  .cc-table td { overflow:hidden; text-overflow:ellipsis; }
   .cc-table th { text-align:left; color:var(--faint); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:4px 6px; white-space:nowrap; }
   .cc-table td { padding:6px; border-top:1px solid var(--border-soft); white-space:nowrap; vertical-align:middle; }
   .cc-table td.cc-name { white-space:normal; min-width:150px; }
@@ -6993,7 +7000,7 @@
   <div data-view="decisions">
     <div class="page-title">
       <h1>Close Calls</h1>
-      <p>Every lineup decision across your leagues that is close enough to think about. A group is the starters and bench players at a position (or sharing a flex) whose projections sit within the margin of each other: start 2 of 5, sit 1 of 4. Projections are Sleeper's, scored with each league's own settings. Matchup rank is fantasy points allowed to the position this season on the house line, 1st being the softest defense.</p>
+      <p>Every lineup decision across your leagues that is close enough to think about. Each question is one slot: the starters and bench players who could fill it within the margin: start 2 of 3 QBs, start 1 of 2 TEs, sit 1 of 3 flexes. Best marks the highest projections. Projections are Sleeper's, scored with each league's own settings; Vegas implied is the team's points from the spread and over/under. Best ball leagues, players on IR and leagues unchecked on The Slate are left out. Matchup rank is fantasy points allowed to the position this season on the house line, 1st being the softest defense.</p>
     </div>
     <div class="sh-toolbar">
       <label class="sh-field"><span>Within</span><select id="ccMargin"><option value="1">1 pt</option><option value="2">2 pts</option><option value="3" selected>3 pts</option><option value="5">5 pts</option></select></label>
@@ -40728,7 +40735,7 @@
     // sbOptimalLineup, but with the projection passed in so a player can
     // be forced in (a large bonus) or out (left out of the pool).
     function bestLineup(pool, slots, pos, proj) {
-      const chosen = new Set(), bySlot = [];
+      const chosen = new Set(), slotOf = {};
       let total = 0;
       slots.forEach(slot => {
         const el = ELIG[slot];
@@ -40738,9 +40745,9 @@
           if (chosen.has(id) || !el.includes(pos[id])) return;
           if (proj(id) > bp) { bp = proj(id); best = id; }
         });
-        if (best != null) { chosen.add(best); total += bp; bySlot.push(best); }
+        if (best != null) { chosen.add(best); total += bp; slotOf[best] = slot; }
       });
-      return { ids: chosen, total };
+      return { ids: chosen, total, slotOf };
     }
 
     // Positions that can swap places, joined through any slot that takes
@@ -40800,12 +40807,14 @@
       if (!o || o.overUnder == null || !o.details) return null;
       const m = /^([A-Z]{2,4})\s*(-?\d+(?:\.\d+)?)$/.exec(o.details.trim());
       if (!m) return o.details === 'EVEN' ? r1(o.overUnder / 2) : null;
-      const fav = m[1] === 'WSH' ? 'WAS' : m[1], spread = Math.abs(Number(m[2]));
-      return r1(team === fav ? (o.overUnder + spread) / 2 : (o.overUnder - spread) / 2);
+      const FIX = { WSH: 'WAS', JAC: 'JAX', LA: 'LAR' };
+      const fav = FIX[m[1]] || m[1], spread = Math.abs(Number(m[2]));
+      return r1((FIX[team] || team) === fav ? (o.overUnder + spread) / 2 : (o.overUnder - spread) / 2);
     }
 
     function analyzeLeague(entry, dict, espn, margin) {
       const league = entry.league;
+      const bestBall = !!(league.settings && league.settings.best_ball);
       const slots = (league.roster_positions || []).filter(s => s !== 'BN' && s !== 'IR' && s !== 'TAXI');
       const roster = (entry.allRosters || []).find(r => r.roster_id === entry.roster.roster_id) || entry.roster;
       const pool = typeof sbStartablePlayers === 'function' ? sbStartablePlayers(roster) : (roster.players || []);
@@ -40829,27 +40838,48 @@
           cost[id] = T - (forced.total - 1e4);
         }
       });
-      const fam = families(slots);
-      const groups = {};
+      // One question per slot: each close starter belongs to the slot he
+      // fills, and each close bench player to the slot of the starter he
+      // would push out. A flex or superflex that only ever holds one
+      // position folds into that position, so a superflex league with
+      // three quarterbacks reads as "start 2 of 3 QBs", not two halves.
+      const buckets = {};
       Object.keys(cost).forEach(id => {
         if (cost[id] > margin + 1e-9) return;
         if (!base.ids.has(id) && P[id] <= 0) return;
-        const k = fam(pos[id]);
-        (groups[k] = groups[k] || []).push(id);
+        let slot = base.slotOf[id];
+        if (!slot) {
+          const forced = bestLineup(pool, slots, pos, x => x === id ? P[x] + 1e4 : P[x]);
+          const pushed = [...base.ids].find(x => !forced.ids.has(x));
+          slot = pushed ? base.slotOf[pushed] : forced.slotOf[id];
+        }
+        (buckets[slot] = buckets[slot] || []).push(id);
       });
+      Object.keys(buckets).forEach(slot => {
+        const ps = [...new Set(buckets[slot].map(id => pos[id]))];
+        if (ps.length === 1 && slot !== ps[0] && ELIG[ps[0]]) {
+          buckets[ps[0]] = (buckets[ps[0]] || []).concat(buckets[slot]);
+          delete buckets[slot];
+        }
+      });
+      const SLOT_ORDER = ['QB', 'RB', 'WR', 'TE', 'WRRB_FLEX', 'REC_FLEX', 'FLEX', 'SUPER_FLEX', 'K', 'DEF'];
+      const SLOT_NAME = { FLEX: 'Flex', SUPER_FLEX: 'Superflex', WRRB_FLEX: 'RB/WR flex', REC_FLEX: 'WR/TE flex', DEF: 'Defense', K: 'Kicker' };
       const declared = new Set(((entry.myMatchup && entry.myMatchup.starters) || []).filter(id => id && id !== '0'));
       const out = [];
-      Object.keys(groups).forEach(k => {
-        const ids = groups[k];
+      Object.keys(buckets).forEach(slot => {
+        const ids = [...new Set(buckets[slot])];
         const starters = ids.filter(id => base.ids.has(id));
         if (!starters.length || starters.length === ids.length) return;
         ids.sort((a, b) => P[b] - P[a]);
         const n = ids.length, s = starters.length;
         const lastIn = Math.min(...starters.map(id => P[id]));
         const firstOut = Math.max(...ids.filter(id => !base.ids.has(id)).map(id => P[id]));
+        const positions = [...new Set(ids.map(id => pos[id]))];
         out.push({
+          slot, order: SLOT_ORDER.indexOf(slot),
+          title: SLOT_NAME[slot] || slot,
           label: s <= n - s ? `Start ${s} of ${n}` : `Sit ${n - s} of ${n}`,
-          positions: [...new Set(ids.map(id => pos[id]))],
+          positions,
           gap: r1(lastIn - firstOut),
           rows: ids.map(id => {
             const p = dict[id] || {}, g = gameOf(id);
@@ -40863,10 +40893,13 @@
           }),
         });
       });
-      out.sort((a, b) => a.gap - b.gap);
+      out.sort((a, b) => a.order - b.order || a.gap - b.gap);
 
-      // Lineup check on what is actually set in Sleeper.
+      // Lineup check on what is actually set in Sleeper. Best ball sets
+      // itself, so there is nothing to check there.
       const alerts = [];
+      const reserve = new Set(roster.reserve || []);
+      if (bestBall) return { entry, groups: [], alerts, bestBall };
       const starters = (entry.myMatchup && entry.myMatchup.starters) || [];
       starters.forEach((id, i) => {
         const slot = slots[i] || 'slot';
@@ -40876,6 +40909,8 @@
         const g = gameOf(id);
         if (locked(id)) return;
         const st = p.injury_status;
+        // A player on IR is stashed, not a lineup mistake to chase.
+        if (reserve.has(id) || /^IR$/i.test(st || '')) return;
         if (!g) alerts.push(`${nameOf(p)} (${p.position}) has no game this week`);
         else if (st && /^(Out|IR|PUP|Sus|NA|Doubtful)$/i.test(st)) alerts.push(`${nameOf(p)} is ${st}`);
         else if (st && /^Questionable$/i.test(st) && g.when && new Date(g.when).getUTCHours() >= 20) alerts.push(`${nameOf(p)} is Questionable in a late game (${new Date(g.when).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}): have a pivot ready`);
@@ -40913,11 +40948,12 @@
     }
 
     function draw(results, ranks) {
-      const alerts = [];
-      results.forEach(r => r.alerts.forEach(a => alerts.push(`<li><b>${esc(r.entry.league.name)}:</b> ${esc(a)}</li>`)));
-      alertsEl.innerHTML = alerts.length
-        ? `<div class="cc-alerts"><h3>Lineup check: ${alerts.length} to fix</h3><ul>${alerts.join('')}</ul></div>`
-        : (results.length ? '<div class="cc-clean">Lineup check: every declared starter has a game and no one is out.</div>' : '');
+      const flagged = results.filter(r => r.alerts.length).sort((a, b) => a.entry.league.name.localeCompare(b.entry.league.name));
+      const count = flagged.reduce((n, r) => n + r.alerts.length, 0);
+      alertsEl.innerHTML = count
+        ? `<div class="cc-alerts"><h3>Lineup check · ${count} in ${flagged.length} league${flagged.length === 1 ? '' : 's'}</h3>
+            <div class="cc-alert-grid">${flagged.map(r => `<div class="cc-alert-league"><b>${esc(r.entry.league.name)}</b><ul>${r.alerts.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>`).join('')}</div></div>`
+        : (results.length ? '<div class="cc-clean">Lineup check: every starter has a game and no one is out.</div>' : '');
       const withCalls = results.filter(r => r.groups.length);
       if (!withCalls.length) {
         bodyEl.innerHTML = `<div class="cc-empty">${results.length ? 'No close calls at this margin. Every lineup decision is clear by projection.' : 'Load your Sleeper leagues to see your close calls.'}</div>`;
@@ -40928,10 +40964,10 @@
           <div class="cc-league-head"><h2>${esc(r.entry.league.name)}</h2><span>Week ${esc(r.entry.week)} · ${r.groups.length} decision${r.groups.length === 1 ? '' : 's'}</span></div>
           ${r.groups.map((grp, gi) => `
             <div class="cc-group">
-              <div class="cc-ask"><b>${esc(grp.label)} <span class="cc-dim">${esc(grp.positions.join('/'))} · ${grp.gap} pt edge</span></b>
+              <div class="cc-ask"><div><span class="cc-slot">${esc(grp.title)}</span><b>${esc(grp.label)}</b> <span class="cc-dim">${grp.gap} pt edge</span></div>
                 <button type="button" data-cc-ask="${esc(r.entry.league.league_id)}:${gi}">Ask the Desk</button></div>
               <div class="cc-table-wrap"><table class="cc-table">
-                <thead><tr><th>Player</th><th>Proj</th><th>Range</th><th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied team total">Team total</th><th>Line</th><th>Kickoff</th><th>Weather</th></tr></thead>
+                <thead><tr><th>Player</th><th>Proj</th><th>Range</th><th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied points for his team: (over/under ± spread) ÷ 2">Vegas implied</th><th>Line</th><th>Kickoff</th><th>Weather</th></tr></thead>
                 <tbody>${grp.rows.map(row => rowHtml(row, ranks)).join('')}</tbody>
               </table></div>
             </div>`).join('')}
@@ -40942,7 +40978,11 @@
     let running = 0;
     async function refresh() {
       const my = ++running;
-      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster);
+      // Leagues unchecked under Tanking Teams / Irrelevant Leagues on The
+      // Slate stay off here too.
+      let tank = new Set();
+      try { tank = new Set(JSON.parse(localStorage.getItem('dynastyToolScoreboardTankList') || '[]')); } catch (e) {}
+      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster && !tank.has(e.league.name));
       if (!entries.length) { draw([], null); statusEl.textContent = ''; return; }
       statusEl.textContent = 'Loading…';
       try {
@@ -40976,8 +41016,7 @@
       const r = (bodyEl._results || []).find(x => x.entry.league.league_id === lid);
       const grp = r && r.groups[Number(gi)];
       if (!grp) return;
-      const want = grp.label.startsWith('Start') ? grp.label.toLowerCase() : grp.label.toLowerCase();
-      window.deskAskAdvisor(`In ${r.entry.league.name}, ${want}: ${grp.rows.map(x => x.name).join(', ')}. Which should I start?`);
+      window.deskAskAdvisor(`In ${r.entry.league.name}, ${grp.title} — ${grp.label.toLowerCase()}: ${grp.rows.map(x => x.name).join(', ')}. Which should I start?`);
     });
     marginSel.addEventListener('change', refresh);
     document.getElementById('ccRefresh').addEventListener('click', refresh);
