@@ -18072,7 +18072,7 @@
     // Best ball under way: the expected finish from the simulation, which
     // credits a bench player only for what he can add (see sbBestBallSimulate).
     const bb = sbBestBallSimulate(matchup, league, projMap, espnGameData, week);
-    if (bb) return bb.mean;
+    if (bb) return Math.round(bb.mean * 10) / 10;
     const starters = sbEffectiveStarters(matchup, league, projMap, espnGameData, week, 'proj');
     const pointsMap = matchup.players_points || {};
     return starters.reduce((sum, id) => sum + sbEffectivePoints(id, pointsMap, projMap, league, espnGameData, week), 0);
@@ -18352,12 +18352,15 @@
 
   function sbBestBallPool(matchup, league, projMap, espnGameData, week) {
     if (!matchup || !league || !league.settings || !league.settings.best_ball) return null;
-    if (!espnGameData || week == null || !league.roster_positions) return null;
+    // Before kickoff too: depth is worth points in best ball before anyone
+    // has played -- a bench player can still outscore a starter -- so the
+    // projection is the expected best lineup, not the best projections
+    // added up. Without game state every player is simply still to play.
+    if (week == null || !league.roster_positions) return null;
     const dict = window.__sleeperPlayerDict;
     if (!dict) return null;
     const ids = (matchup.players || []).filter(id => id && id !== '0' && dict[id] && dict[id].position);
     if (!ids.length) return null;
-    if (!ids.some(id => sbGameStartedForTeam(dict[id].team, espnGameData))) return null;
     const pointsMap = matchup.players_points || {};
     return ids.map(id => {
       const p = dict[id];
@@ -18365,7 +18368,7 @@
       const mu = Number.isFinite(v) ? v : 0;
       const rec = Number(pointsMap[id]);
       const scored = Number.isFinite(rec) ? rec : 0;
-      const done = sbGameFinishedForTeam(p.team, espnGameData) || sbCountAsInactive(p, espnGameData);
+      const done = !!espnGameData && (sbGameFinishedForTeam(p.team, espnGameData) || sbCountAsInactive(p, espnGameData));
       if (done) return { id, pos: p.position, fixed: done ? (Number.isFinite(rec) ? rec : mu) : mu };
       const k = SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT;
       const big = SB_BIGPLAY_SD[p.position] != null ? SB_BIGPLAY_SD[p.position] : SB_BIGPLAY_SD.DEFAULT;
@@ -19210,7 +19213,13 @@
     // Game state matters here: without it a best ball lineup gets ranked on
     // points-so-far and this table ends up showing a different lineup than
     // the totals above it were computed from.
-    const starters = sbEffectiveStarters(matchup, league, projMap, espnGameData, week);
+    // Best ball shows the PROJECTED FINISHING lineup -- in each slot, who is
+    // expected to end up there: real scores for players who are done,
+    // projections for everyone else. Ranking on points already scored left
+    // a side's slots empty once any of its players had kicked off, so an
+    // opponent could show no lineup at all.
+    const isBestBall = !!(league && league.settings && league.settings.best_ball);
+    const starters = sbEffectiveStarters(matchup, league, projMap, espnGameData, week, isBestBall ? 'proj' : undefined);
     const pointsMap = matchup.players_points || {};
     if (!starters.length) {
       return '<tr><td colspan="4" style="text-align:center;color:var(--faint);padding:16px 0">No starters set yet</td></tr>';
@@ -19221,7 +19230,15 @@
     // catch, so he is worth seeing. One whose game is OVER and who still
     // didn't make it has no path in: his score is final and it lost. He
     // comes off the list entirely.
-    const bench = sbStillInRunning(matchup, league, projMap, espnGameData, week);
+    let bench = sbStillInRunning(matchup, league, projMap, espnGameData, week);
+    if (isBestBall) {
+      // Everyone off the projected lineup who can still get into it.
+      const inLineup = new Set(starters);
+      bench = (matchup.players || []).filter(id => id && id !== '0' && !inLineup.has(id) && dict[id]
+        && !(espnGameData && sbGameFinishedForTeam(dict[id].team, espnGameData)))
+        .sort((a, b) => sbEffectivePoints(b, pointsMap, projMap, league, espnGameData, week)
+                      - sbEffectivePoints(a, pointsMap, projMap, league, espnGameData, week));
+    }
 
     const rowHtml = (id, onBench) => {
       const p = dict[id];
@@ -19229,7 +19246,8 @@
       const pos = p ? (p.position || '') : '';
       const team = p ? (p.team || 'FA') : '';
       const posClass = pos.toLowerCase();
-      const predicted = !rawStarters.has(id);
+      // Nobody sets a best ball lineup, so "predicted" would be on every row.
+      const predicted = !isBestBall && !rawStarters.has(id);
       const livePtsNum = sbLivePointsFor(id, league, pointsMap[id] != null ? pointsMap[id] : null, week);
       const pts = livePtsNum != null ? livePtsNum.toFixed(1) : '&mdash;';
       const rawProj = sbProjectionFor(id, projMap, league);
@@ -19272,7 +19290,21 @@
       '</tr>';
     };
 
-    const startersHtml = starters.map(id => rowHtml(id, false)).join('');
+    let startersHtml = starters.map(id => rowHtml(id, false)).join('');
+    // What depth adds in best ball: the simulated expected score minus the
+    // projected lineup above it. It is why the total is higher than the
+    // rows add up to -- any bench player can still outscore a starter.
+    if (isBestBall) {
+      const sim = sbBestBallSimulate(matchup, league, projMap, espnGameData, week);
+      if (sim && sim.live) {
+        const lineupSum = starters.reduce((t, id) => t + sbEffectivePoints(id, pointsMap, projMap, league, espnGameData, week), 0);
+        const upside = Math.round((sim.mean - lineupSum) * 10) / 10;
+        if (upside >= 0.1) {
+          startersHtml += '<tr class="sb-bench-head"><td colspan="2">Bench upside &middot; a bench player outscoring a starter</td>'
+            + `<td class="sb-exp-proj">+${upside.toFixed(1)}</td><td></td></tr>`;
+        }
+      }
+    }
     if (!bench.length) return startersHtml;
     return startersHtml +
       '<tr class="sb-bench-head"><td colspan="4">Still in the running &middot; can still take a slot</td></tr>' +
