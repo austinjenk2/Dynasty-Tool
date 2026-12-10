@@ -40222,9 +40222,25 @@
       .cmdk-foot { display: flex; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--border-soft);
         font-size: 11px; color: var(--faint); }
       .cmdk-foot kbd { font: inherit; font-weight: 700; color: var(--muted); }
-      .cmdk-hint { font-size: 11.5px; font-weight: 600; color: inherit; opacity: .75; border: 1px solid currentColor;
-        border-radius: 6px; padding: 4px 10px; margin-left: auto; cursor: pointer; white-space: nowrap; background: transparent; }
-      .cmdk-hint:hover { opacity: 1; }
+      /* The search box in the nav: it fills everything from the last
+         section tab to the right edge, so it reads as the place to go. */
+      .cmdk-hint { flex: 1 1 auto; min-width: 220px; display: flex; align-items: center; gap: 10px;
+        height: 36px; padding: 0 8px 0 12px; border-radius: 8px; cursor: text; text-align: left;
+        font: inherit; font-size: 14px; color: inherit; background: rgba(255, 255, 255, .10);
+        border: 1px solid rgba(255, 255, 255, .22); transition: background .12s ease, border-color .12s ease; }
+      .cmdk-hint:hover { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .38); }
+      .cmdk-hint svg { flex: 0 0 auto; opacity: .8; }
+      .cmdk-hint .cmdk-hint-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .72; }
+      .cmdk-hint kbd { flex: 0 0 auto; font: inherit; font-size: 11.5px; font-weight: 700; padding: 2px 7px; border-radius: 5px;
+        background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .25); }
+      /* On Storm, the same mid blue-gray as the section bar below it, with
+         dark text -- the box reads as part of the lighter layer. */
+      html[data-theme="storm"] .cmdk-hint { background: #93A1B2; color: #1D2630; border-color: rgba(29, 38, 48, .18); }
+      html[data-theme="storm"] .cmdk-hint:hover { background: #a3b0bf; border-color: rgba(29, 38, 48, .3); }
+      html[data-theme="storm"] .cmdk-hint .cmdk-hint-text { opacity: .8; }
+      html[data-theme="storm"] .cmdk-hint kbd { background: rgba(255, 255, 255, .35); border-color: rgba(29, 38, 48, .2); }
+      html:not([data-theme="storm"]) .cmdk-hint { background: var(--bg); border-color: var(--border); }
+      html:not([data-theme="storm"]) .cmdk-hint kbd { background: var(--surface); border-color: var(--border); }
       @media (max-width: 760px) { .cmdk-hint { display: none; } }
     `;
     document.head.appendChild(css);
@@ -40249,8 +40265,11 @@
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'cmdk-hint';
-      chip.textContent = (isMac ? '⌘' : 'Ctrl ') + 'K  Search';
+      chip.setAttribute('aria-label', 'Search');
       chip.title = 'Press ? for keyboard shortcuts';
+      chip.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>'
+        + '<span class="cmdk-hint-text">Search players, leagues, pages — or ask the Desk anything</span>'
+        + `<kbd>${isMac ? '⌘K' : 'Ctrl K'}</kbd>`;
       chip.addEventListener('click', () => open());
       nav.appendChild(chip);
     }
