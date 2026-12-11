@@ -5399,6 +5399,8 @@
   .cc-good { color:var(--green); font-weight:600; }
   .cc-bad { color:var(--red); font-weight:600; }
   .cc-dim { color:var(--faint); }
+  .proj-grade { margin-top: 14px; display: grid; gap: 8px; justify-items: start; }
+  .proj-grade table { width: auto; }
   .proj-source-options { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
   .proj-source-options button { flex:1 1 180px; max-width:260px; text-align:left; border:1px solid var(--border); background:var(--surface); color:var(--ink); border-radius:8px; padding:10px 12px; font:inherit; cursor:pointer; }
   .proj-source-options button b { display:block; font-size:15px; margin-bottom:3px; }
@@ -13416,6 +13418,11 @@
         <button type="button" data-proj="lines"><b>Vegas lines</b><span>Player props from the sportsbooks, turned into fantasy points. Default.</span></button>
         <button type="button" data-proj="hybrid"><b>Hybrid</b><span>Halfway between Vegas and Sleeper.</span></button>
         <button type="button" data-proj="sleeper"><b>Sleeper</b><span>Sleeper's own projections.</span></button>
+      </div>
+      <div class="proj-grade">
+        <button type="button" class="btn-secondary" id="projGradeBtn">Grade past weeks</button>
+        <span class="settings-sub" id="projGradeNote">How close each source came to what players actually scored (house scoring), for every finished week with stored Vegas lines.</span>
+        <div id="projGradeOut"></div>
       </div>
     </div>
 
@@ -40370,7 +40377,12 @@
     // Same tools as the Advisor, no API key and no server: the model is the
     // owner's own Claude subscription. See .claude/skills/desk/SKILL.md.
     window.desk = {
-      tools: () => Object.keys(AGENT_TOOLS).concat(['scenarios', 'screen']),
+      tools: () => Object.keys(AGENT_TOOLS).concat(['scenarios', 'screen', 'grade']),
+      // grade(week) or grade([weeks]): Desk Projection vs Sleeper vs actual.
+      async grade(weeks, season) {
+        season = season || (await fetch('https://api.sleeper.app/v1/state/nfl').then(r => r.json())).season;
+        return Array.isArray(weeks) ? window.deskGradeWeeks(season, weeks) : window.deskGradeWeek(season, weeks);
+      },
       leagues: () => agentEntries().map(e => {
         const st = e.roster.settings || {};
         return { league_id: e.league.league_id, name: e.league.name, record: `${st.wins || 0}-${st.losses || 0}${st.ties ? '-' + st.ties : ''}`,
@@ -40379,6 +40391,7 @@
       async run(name, input) {
         if (name === 'scenarios') return window.desk.scenarios();
         if (name === 'screen') return window.desk.screen();
+        if (name === 'grade') return window.desk.grade((input || {}).weeks || (input || {}).week, (input || {}).season);
         return agentRunTool(name, input);
       },
       // Playoff Picture's Scenarios tab as text: odds, "in if...", rooting board.
@@ -41028,6 +41041,72 @@
   })();
   window.__deskProps = deskProps;
 
+  // ---- Grading the Desk Projection -------------------------------------
+  // For a finished week: every player the books had lines on who played,
+  // scored three ways (Vegas lines, Hybrid, Sleeper) on the house line and
+  // set against what he actually scored. Lower average miss wins. Run it
+  // from Settings, or desk.grade(week) through Claude in Chrome.
+  window.deskGradeWeek = async (season, week) => {
+    const strip = (o) => { const c = Object.assign({}, o); ['pts_ppr', 'pts_half_ppr', 'pts_std'].forEach(k => delete c[k]); return c; };
+    const qs = ['QB', 'RB', 'WR', 'TE'].map(x => 'position[]=' + x).join('&');
+    const [propsRes, projList, statList, dict] = await Promise.all([
+      fetch(`/api/props?season=${season}&week=${week}`).then(r => r.json()).catch(() => null),
+      fetch(`https://api.sleeper.app/projections/nfl/${season}/${week}?season_type=regular&${qs}`).then(r => r.json()).catch(() => null),
+      fetch(`https://api.sleeper.app/stats/nfl/${season}/${week}?season_type=regular&${qs}`).then(r => r.json()).catch(() => null),
+      window.sleeperGetPlayerDict ? window.sleeperGetPlayerDict() : window.__sleeperPlayerDict,
+    ]);
+    if (!propsRes || !propsRes.games) return { season, week, error: 'No stored Vegas lines for that week.' };
+    if (!projList || !statList) return { season, week, error: 'Sleeper projections or stats unavailable.' };
+    const proj = {}, actual = {};
+    projList.forEach(p => { if (p && p.player_id && p.stats) proj[p.player_id] = p.stats; });
+    statList.forEach(p => { if (p && p.player_id && p.stats) actual[p.player_id] = p.stats; });
+    const props = deskProps.match(propsRes.games, dict || {});
+    const score = (id, st) => st ? sbHouseScore(id, strip(st), dict) : null;
+    const byPos = {}, rows = [];
+    Object.keys(props).forEach(id => {
+      const pl = dict[id], pos = pl && pl.position;
+      const a = actual[id];
+      if (!pos || !a || !(a.gp || a.off_snp || a.rec_tgt || a.rush_att || a.pass_att)) return;  // did not play
+      const raw = proj[id] || null;
+      const vegas = deskProps.toStats(props[id], pos, raw);
+      if (!vegas) return;
+      const mix = raw ? Object.assign({}, raw) : null;
+      if (mix) Object.keys(vegas).forEach(k => { const x = Number(raw[k]), y = Number(vegas[k]); mix[k] = Number.isFinite(x) && Number.isFinite(y) ? (x + y) / 2 : (Number.isFinite(y) ? y : raw[k]); });
+      const r = { id, name: pl.full_name || id, pos, actual: score(id, a), lines: score(id, vegas), sleeper: raw ? score(id, raw) : null, hybrid: mix ? score(id, mix) : null };
+      if (r.actual == null || r.lines == null || r.sleeper == null) return;
+      rows.push(r);
+      ['ALL', pos].forEach(k => {
+        const b = byPos[k] || (byPos[k] = { n: 0, lines: 0, hybrid: 0, sleeper: 0, linesBias: 0, sleeperBias: 0, linesWins: 0 });
+        b.n++; b.lines += Math.abs(r.lines - r.actual); b.hybrid += Math.abs(r.hybrid - r.actual); b.sleeper += Math.abs(r.sleeper - r.actual);
+        b.linesBias += r.lines - r.actual; b.sleeperBias += r.sleeper - r.actual;
+        if (Math.abs(r.lines - r.actual) < Math.abs(r.sleeper - r.actual)) b.linesWins++;
+      });
+    });
+    const r1 = (x) => Math.round(x * 100) / 100;
+    const summary = {};
+    Object.keys(byPos).forEach(k => {
+      const b = byPos[k];
+      summary[k] = { players: b.n, miss_lines: r1(b.lines / b.n), miss_hybrid: r1(b.hybrid / b.n), miss_sleeper: r1(b.sleeper / b.n),
+        bias_lines: r1(b.linesBias / b.n), bias_sleeper: r1(b.sleeperBias / b.n), lines_closer_pct: Math.round(b.linesWins / b.n * 100) };
+    });
+    rows.forEach(r => ['actual', 'lines', 'hybrid', 'sleeper'].forEach(k => { r[k] = r1(r[k]); }));
+    return { season, week, summary, rows };
+  };
+  window.deskGradeWeeks = async (season, weeks) => {
+    const out = [];
+    for (const w of weeks) out.push(await window.deskGradeWeek(season, w));
+    const all = {};
+    out.forEach(g => (g.rows || []).forEach(r => { (all[r.pos] = all[r.pos] || []).push(r); (all.ALL = all.ALL || []).push(r); }));
+    const r1 = (x) => Math.round(x * 100) / 100;
+    const total = {};
+    Object.keys(all).forEach(k => {
+      const L = all[k], n = L.length, m = (f) => r1(L.reduce((t, r) => t + f(r), 0) / n);
+      total[k] = { players: n, miss_lines: m(r => Math.abs(r.lines - r.actual)), miss_hybrid: m(r => Math.abs(r.hybrid - r.actual)), miss_sleeper: m(r => Math.abs(r.sleeper - r.actual)),
+        bias_lines: m(r => r.lines - r.actual), bias_sleeper: m(r => r.sleeper - r.actual) };
+    });
+    return { season, weeks: out.map(g => ({ week: g.week, error: g.error || null, players: g.rows ? g.rows.length : 0 })), total, byWeek: out.map(g => ({ week: g.week, summary: g.summary || null })) };
+  };
+
   // ---- Projection source (Settings) -------------------------------------
   // 'lines'  -- Vegas player props, Sleeper filling what props miss (default)
   // 'hybrid' -- the Vegas and Sleeper stat lines averaged
@@ -41099,6 +41178,27 @@
       mark();
     });
     mark();
+    const gbtn = document.getElementById('projGradeBtn'), gout = document.getElementById('projGradeOut');
+    if (gbtn) gbtn.addEventListener('click', async () => {
+      gbtn.disabled = true; gout.textContent = 'Grading...';
+      try {
+        const st = await fetch('https://api.sleeper.app/v1/state/nfl').then(r => r.json());
+        const season = st.season, last = Number(st.week) - 1;
+        const weeks = []; for (let w = Math.max(1, last - 7); w <= last; w++) weeks.push(w);
+        const g = await window.deskGradeWeeks(season, weeks);
+        const done = g.weeks.filter(w => w.players);
+        if (!done.length) { gout.textContent = 'No finished week has stored Vegas lines yet.'; return; }
+        const order = ['ALL', 'QB', 'RB', 'WR', 'TE'].filter(k => g.total[k]);
+        const best = (t) => Math.min(t.miss_lines, t.miss_hybrid, t.miss_sleeper);
+        const cell = (v, t) => `<td class="cc-num${v === best(t) ? ' cc-good' : ''}">${v.toFixed(2)}</td>`;
+        const sgn = (v) => (v > 0 ? '+' : '') + v.toFixed(1);
+        gout.innerHTML = `<p class="settings-sub">Weeks ${done.map(w => w.week).join(', ')}. Average miss in fantasy points per player (lower is better); bias is how far high (+) or low (-) a source runs.</p>
+          <table class="cc-table"><thead><tr><th>Pos</th><th>Players</th><th>Vegas lines</th><th>Hybrid</th><th>Sleeper</th><th>Bias lines</th><th>Bias Sleeper</th></tr></thead><tbody>${
+          order.map(k => { const t = g.total[k]; return `<tr><td><b>${k === 'ALL' ? 'All' : k}</b></td><td class="cc-num cc-dim">${t.players}</td>${cell(t.miss_lines, t)}${cell(t.miss_hybrid, t)}${cell(t.miss_sleeper, t)}<td class="cc-num cc-dim">${sgn(t.bias_lines)}</td><td class="cc-num cc-dim">${sgn(t.bias_sleeper)}</td></tr>`; }).join('')
+          }</tbody></table>`;
+      } catch (e) { gout.textContent = 'Could not grade: ' + (e.message || e); }
+      finally { gbtn.disabled = false; }
+    });
   })();
 
   // ---- Coin Flips ------------------------------------------------------
