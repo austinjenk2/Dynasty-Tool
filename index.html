@@ -5399,6 +5399,11 @@
   .cc-good { color:var(--green); font-weight:600; }
   .cc-bad { color:var(--red); font-weight:600; }
   .cc-dim { color:var(--faint); }
+  .proj-source-options { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
+  .proj-source-options button { flex:1 1 180px; max-width:260px; text-align:left; border:1px solid var(--border); background:var(--surface); color:var(--ink); border-radius:8px; padding:10px 12px; font:inherit; cursor:pointer; }
+  .proj-source-options button b { display:block; font-size:15px; margin-bottom:3px; }
+  .proj-source-options button span { display:block; font-size:12px; color:var(--muted); line-height:1.35; }
+  .proj-source-options button.is-active { border-color:var(--navy); box-shadow:inset 0 0 0 1px var(--navy); background:var(--bg); }
   .cc-props { font-size:11px; color:var(--muted); margin-top:2px; font-variant-numeric:tabular-nums; }
   .cc-empty { color:var(--muted); padding:20px 0; }
 </style>
@@ -7007,7 +7012,6 @@
     </div>
     <div class="sh-toolbar">
       <label class="sh-field"><span>Within</span><select id="ccMargin"><option value="1">1 pt</option><option value="2">2 pts</option><option value="3" selected>3 pts</option><option value="5">5 pts</option></select></label>
-      <label class="sh-field"><span>Projection</span><select id="ccSource"><option value="desk" selected>Desk</option><option value="sleeper">Sleeper</option></select></label>
       <button type="button" class="cc-refresh" id="ccRefresh">Refresh</button>
       <button type="button" class="cc-refresh" id="ccProps" title="Pulls new lines only if the stored ones are over 20 hours old">Refresh Vegas lines</button>
       <span class="cc-status" id="ccStatus"></span>
@@ -13394,6 +13398,16 @@
           <div class="mode-chooser-emoji">&#128256;</div>
           <div class="mode-chooser-name">Redraft Room</div>
         </div>
+      </div>
+    </div>
+
+    <div class="settings-panel">
+      <div class="settings-label">Projections</div>
+      <div class="settings-sub">Where every weekly projection on the site comes from -- The Slate, Close Calls, win odds, the advisor. Each is scored with that league's own settings. Players with no Vegas lines (usually deep bench) use Sleeper's either way.</div>
+      <div class="proj-source-options" id="projSourceOptions">
+        <button type="button" data-proj="lines"><b>Vegas lines</b><span>Player props from the sportsbooks, turned into fantasy points. Default.</span></button>
+        <button type="button" data-proj="hybrid"><b>Hybrid</b><span>Halfway between Vegas and Sleeper.</span></button>
+        <button type="button" data-proj="sleeper"><b>Sleeper</b><span>Sleeper's own projections.</span></button>
       </div>
     </div>
 
@@ -21934,7 +21948,14 @@
         // breaking sync.
         if (isLiveWeek) {
           window.__sleeperGameInfo = extractGameInfo(list);
+          // Sleeper's own lines are kept untouched; the shared map is then
+          // rewritten in place to the projection source chosen in
+          // Settings (Vegas lines by default), so every page, every
+          // league's scoring and the season simulation all read the same
+          // numbers without each having to know where they came from.
+          window.__sleeperProjectionStatsRaw = Object.assign({}, statsMap);
           window.__sleeperProjectionStats = statsMap;
+          if (typeof window.deskApplyProjectionSource === 'function') window.deskApplyProjectionSource();
           window.__sleeperProjectionPresets = presets;
         }
         // Carried on the map itself (never a real Sleeper player id, so it
@@ -22367,6 +22388,10 @@
           const had = prev ? pick(prev) : null;
           return had != null ? had : fallback;
         };
+        // The week's Vegas lines (a free read of the shared copy) are in
+        // hand before the projections land, so the swap below happens
+        // before anything is drawn from them.
+        if (typeof window.deskPrepareProps === 'function') await window.deskPrepareProps(season, week);
         const [rosters, allMatchups, allUsers, projections, allTransactions, trendingAdds, allTradedPicks, allPrevRosters] = await Promise.all([
           // null (not []) on failure -- a transient fetch error here used to
           // silently collapse a league's whole roster list to empty, which
@@ -40865,6 +40890,68 @@
   })();
   window.__deskProps = deskProps;
 
+  // ---- Projection source (Settings) -------------------------------------
+  // 'lines'  -- Vegas player props, Sleeper filling what props miss (default)
+  // 'hybrid' -- the Vegas and Sleeper stat lines averaged
+  // 'sleeper'-- Sleeper's projections as they come
+  const DESK_PROJ_KEY = 'deskProjectionSource';
+  window.deskProjectionSource = () => {
+    const v = localStorage.getItem(DESK_PROJ_KEY);
+    return v === 'sleeper' || v === 'hybrid' ? v : 'lines';
+  };
+  window.__deskPropsById = null;
+  window.deskPrepareProps = async (season, week) => {
+    try {
+      const timeout = new Promise(r => setTimeout(() => r(null), 4000));
+      const data = await Promise.race([deskProps.loadWeek(season, week), timeout]);
+      if (!data || !data.games) return;
+      const dict = window.sleeperGetPlayerDict ? await window.sleeperGetPlayerDict() : window.__sleeperPlayerDict;
+      window.__deskPropsById = deskProps.match(data.games, dict || {});
+      window.__deskPropsMeta = { fetched_at: data.fetched_at, updated_at: data.updated_at, players: Object.keys(window.__deskPropsById).length };
+    } catch (e) { /* projections stay Sleeper's */ }
+  };
+  window.deskApplyProjectionSource = () => {
+    const raw = window.__sleeperProjectionStatsRaw, live = window.__sleeperProjectionStats;
+    if (!raw || !live) return;
+    Object.keys(raw).forEach(id => { live[id] = raw[id]; });
+    const mode = window.deskProjectionSource(), props = window.__deskPropsById;
+    if (mode === 'sleeper' || !props) return;
+    const dict = window.__sleeperPlayerDict || {};
+    Object.keys(props).forEach(id => {
+      const pos = dict[id] && dict[id].position;
+      const vegas = deskProps.toStats(props[id], pos, raw[id]);
+      if (!vegas) return;
+      if (mode === 'lines' || !raw[id]) { live[id] = vegas; return; }
+      // Hybrid: every stat halfway between the two lines, which scores to
+      // halfway between the two projections in any league's settings.
+      const mix = Object.assign({}, raw[id]);
+      Object.keys(vegas).forEach(k => {
+        const a = Number(raw[id][k]), b = Number(vegas[k]);
+        mix[k] = Number.isFinite(a) && Number.isFinite(b) ? (a + b) / 2 : (Number.isFinite(b) ? b / 2 : raw[id][k]);
+      });
+      ['pts_ppr', 'pts_half_ppr', 'pts_std'].forEach(k => delete mix[k]);
+      live[id] = mix;
+    });
+  };
+  window.deskSetProjectionSource = (mode) => {
+    try { localStorage.setItem(DESK_PROJ_KEY, mode); } catch (e) {}
+    window.deskApplyProjectionSource();
+    if (window.deskDataChanged) window.deskDataChanged();
+    if (window.sleeperReloadAll) window.sleeperReloadAll();
+  };
+  (function wireProjectionSetting() {
+    const box = document.getElementById('projSourceOptions');
+    if (!box) return;
+    const mark = () => box.querySelectorAll('[data-proj]').forEach(b => b.classList.toggle('is-active', b.dataset.proj === window.deskProjectionSource()));
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-proj]');
+      if (!b) return;
+      window.deskSetProjectionSource(b.dataset.proj);
+      mark();
+    });
+    mark();
+  })();
+
   // ---- Close Calls ------------------------------------------------------
   // The start/sit hub on Game Day. For every league, the decisions that
   // are actually close: bench players who would cost less than the margin
@@ -40978,15 +41065,17 @@
       const roster = (entry.allRosters || []).find(r => r.roster_id === entry.roster.roster_id) || entry.roster;
       const pool = typeof sbStartablePlayers === 'function' ? sbStartablePlayers(roster) : (roster.players || []);
       const pos = {}, P = {}, SL = {}, VG = {};
-      const sleeperStats = window.__sleeperProjectionStats || {};
+      const sleeperStats = window.__sleeperProjectionStatsRaw || window.__sleeperProjectionStats || {};
+      const rawMap = { __statsMap: sleeperStats };
       pool.forEach(id => {
         pos[id] = dict[id] ? dict[id].position : null;
-        SL[id] = Number(sbProjectionFor(id, null, league)) || 0;
+        SL[id] = Number(sbProjectionFor(id, rawMap, league)) || 0;
         const st = props && props[id] ? deskProps.toStats(props[id], pos[id], sleeperStats[id]) : null;
         if (st) VG[id] = Number(sbProjectionFor(id, { __statsMap: { [id]: st } }, league)) || 0;
-        // Desk: the market's stat line where there are props, Sleeper's
-        // where there are none (usually deep bench players).
-        P[id] = source !== 'sleeper' && VG[id] != null ? VG[id] : SL[id];
+        // The projection source chosen in Settings: the market's line where
+        // there are props, Sleeper's where there are none.
+        P[id] = source === 'sleeper' || VG[id] == null ? SL[id]
+          : source === 'hybrid' ? (SL[id] + VG[id]) / 2 : VG[id];
       });
       const gameOf = (id) => dict[id] && dict[id].team ? espn[dict[id].team] : null;
       const locked = (id) => { const g = gameOf(id); return !!(g && g.state && g.state !== 'pre'); };
@@ -41162,8 +41251,6 @@
     }
 
     let running = 0, propsNote = '', propsError = '';
-    const sourceSel = document.getElementById('ccSource');
-    sourceSel.addEventListener('change', refresh);
     // The server only spends credits if the stored lines are over 20 hours
     // old, so this is safe for anyone with the link.
     document.getElementById('ccProps').addEventListener('click', async () => {
@@ -41172,6 +41259,11 @@
       statusEl.textContent = 'Fetching Vegas props…';
       try {
         const d = await deskProps.refreshWeek(e0.league.season, e0.week);
+        if (d && d.games) {
+          window.__deskPropsById = deskProps.match(d.games, window.__sleeperPlayerDict || {});
+          window.deskApplyProjectionSource();
+          if (window.deskDataChanged) window.deskDataChanged();
+        }
         if (d.mode === 'off') { propsError = 'Vegas lines are off: the server is missing its keys.'; refresh(); return; }
         propsError = d.pull && !d.pull.pulled ? (d.pull.reason || 'The pull returned no games.') : '';
         if (d.mode === 'live' && !d.games) propsError = 'The pull ran but saved no games. The Odds API may have no lines posted yet.';
@@ -41198,12 +41290,13 @@
         const margin = Number(marginSel.value) || 3;
         const weekKey = season + '_' + week;
         const saved = await deskProps.loadWeek(season, week);
+        if (saved && saved.games && !window.__deskPropsById) { window.__deskPropsById = deskProps.match(saved.games, dict); window.deskApplyProjectionSource(); }
         const props = saved && saved.games ? deskProps.match(saved.games, dict) : null;
         const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
         propsNote = saved && saved.games
           ? `Vegas lines from ${when(saved.fetched_at)}${saved.updated_at ? ` · ${saved.updated_games.join(', ')} re-pulled ${when(saved.updated_at)} after injuries` : ''} · ${Object.keys(props).length} players matched${saved.credits_remaining != null ? ' · ' + saved.credits_remaining + ' credits left' : ''}`
           : 'No Vegas lines for this week yet. They pull automatically Thursday morning.';
-        const results = entries.map(e => analyzeLeague(e, dict, espn || {}, margin, props, sourceSel.value));
+        const results = entries.map(e => analyzeLeague(e, dict, espn || {}, margin, props, window.deskProjectionSource()));
         if (my !== running) return;
         draw(results, null);
         statusEl.textContent = 'Loading matchup ranks…';
