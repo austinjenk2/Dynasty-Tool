@@ -38035,6 +38035,14 @@
       const isVet = (a) => a.kind === 'player' && age(a) >= (VET_AGE[a.p.position] || 99);
       const isYoung = (a) => a.kind === 'pick' || (age(a) && age(a) <= (YOUNG_AGE[a.p.position] || 0));
 
+      // How many starting points per week a team still in the hunt will
+      // give up for value: about 3 at the start of the season, sliding to
+      // about half a point by the last regular-season week. Rebuilders
+      // will give up anything for value.
+      const playoffStart = (league.settings && league.settings.playoff_week_start) || 15;
+      const week = Number(entry.week) || 1;
+      const seasonLeft = Math.max(0, Math.min(1, (playoffStart - week) / Math.max(1, playoffStart - 1)));
+      const huntTolerance = 0.5 + 2.5 * seasonLeft;
       const myRoster = entry.allRosters.find(r => r.roster_id === me);
       const myIds = sbStartablePlayers(myRoster);
       const myLine = lineup(myIds);
@@ -38131,7 +38139,7 @@
             // A team still playing for this season does not move a player
             // it is starting -- unless you have named him, in which case it
             // is your call and the offer is marked as a long shot.
-            if (!asked && them.kind !== 'rebuilder' && startsForThem) return;
+            // (checked per package below, against huntTolerance)
             const gain = lineup(myIds.concat([t.id])).total - myLine.total;
             if (!asked && gain < 0.8) return;
             // A named player can be paid for with anything; otherwise only
@@ -38152,7 +38160,8 @@
             // points is selling its own title chances, however fair the value.
             const inHunt = them.kind !== 'rebuilder';
             const likelihood = !inHunt ? (them.ownFirst ? 'likely' : 'possible')
-              : theirDelta >= 0 ? 'likely' : theirDelta > -1.5 ? 'possible' : 'long shot';
+              : theirDelta >= -huntTolerance / 3 ? 'likely' : theirDelta >= -huntTolerance ? 'possible' : 'long shot';
+            if (!asked && likelihood === 'long shot') return;
             if (likelihood === 'long shot') fit -= 4;
             const why = [myGain >= 0 ? `+${myGain.toFixed(1)} pts/wk to your starting lineup` : `${myGain.toFixed(1)} pts/wk to your starting lineup -- a value move, not a lineup one`];
             if (them.kind === 'rebuilder') {
@@ -38163,7 +38172,7 @@
               fit += 2;
               why.push(`helps their lineup too (+${theirDelta.toFixed(1)}), so a team in the hunt can say yes`);
             } else if (likelihood === 'long shot') {
-              why.push(`long shot: ${teamName(entry, r.roster_id)} is ${them.record} with ${Math.round(them.pct * 100)}% playoff odds, and this costs their lineup ${Math.abs(theirDelta).toFixed(1)} pts/wk -- a team chasing a title rarely does that, however fair the value`);
+              why.push(`long shot: ${teamName(entry, r.roster_id)} is ${them.record} with ${Math.round(them.pct * 100)}% playoff odds, and this costs their lineup ${Math.abs(theirDelta).toFixed(1)} pts/wk -- at this point in the season a team in the hunt gives up about ${huntTolerance.toFixed(1)} at most, however fair the value`);
             } else {
               why.push(`costs their lineup ${Math.abs(theirDelta).toFixed(1)} pts/wk, small enough that a team in the hunt might take the value`);
             }
@@ -38205,6 +38214,16 @@
       // The best three: across the league no two with the same team; with
       // one team, no two that send the same package.
       ideas.sort((a, b) => b.score - a.score);
+      // Across the league, spread the three over value tiers -- a star, a
+      // mid-range piece, a cheaper upgrade -- before taking a second from
+      // any tier, so the list is not three of the hardest players to get.
+      if (opts.partnerId == null && !opts.targetId) {
+        const tier = (i) => i.getV >= 0.8 ? 0 : i.getV >= 0.35 ? 1 : 2;
+        const firsts = new Map();
+        ideas.forEach(i => { if (!firsts.has(tier(i))) firsts.set(tier(i), i); });
+        const lead = [...firsts.values()].sort((a, b) => b.getV - a.getV);
+        ideas.splice(0, ideas.length, ...lead, ...ideas.filter(i => !lead.includes(i)));
+      }
       const out = [], seen = new Set();
       for (const i of ideas) {
         // A 2027 2nd and a 2028 2nd are the same offer for this purpose:

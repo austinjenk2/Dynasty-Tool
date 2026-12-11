@@ -60,7 +60,10 @@ the owner names one (match by name from `desk.leagues()`).
 - Scoring outside one league uses the house line in CLAUDE.md; inside a
   league, that league's scoring is already applied by the tools.
 - Trades must be realistic, not just fair. Each find_trades offer has a
-  `likelihood` (likely / possible / long shot). A team still in the playoff
-  hunt will not give up a starter for points it cannot use. Lead with likely
+  `likelihood` (likely / possible / long shot). A team in the playoff hunt gives up
+  at most about 3 starting pts/wk early in the season, sliding to about half
+  a point by the last regular-season week. Lead with likely
   offers; mention a long shot only if the owner named that player, and say why.
+  Suggest a spread of values (a star, a mid-range piece, a cheaper upgrade),
+  not three of the hardest players in the league to get.
 - Never send, propose or accept anything in Sleeper. Read and display only.
