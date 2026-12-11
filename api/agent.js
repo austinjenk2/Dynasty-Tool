@@ -100,12 +100,15 @@ const TOOLS = [
   },
   {
     name: 'evaluate_trade',
-    description: "Simulate a trade between the manager and one other team. Returns dynasty value given and received, and playoff, bye and title odds before and after for both teams. Players only; draft picks are not supported yet.",
+    description: "Simulate a trade between the manager and one other team. Returns dynasty value given and received, and playoff, bye and title odds before and after for both teams. Draft picks go in give_picks / get_picks; they count in value but not this season's odds.",
     input_schema: {
       type: 'object',
       properties: {
         give: { type: 'array', items: { type: 'string' }, description: "Player ids the manager sends away." },
         get: { type: 'array', items: { type: 'string' }, description: 'Player ids the manager receives. All must be on the same roster.' },
+        give_picks: { type: 'array', items: { type: 'object', properties: { season: { type: 'string' }, round: { type: 'integer' }, original_roster_id: { type: 'integer' } }, required: ['season', 'round'] }, description: 'Draft picks the manager sends.' },
+        get_picks: { type: 'array', items: { type: 'object', properties: { season: { type: 'string' }, round: { type: 'integer' }, original_roster_id: { type: 'integer' } }, required: ['season', 'round'] }, description: 'Draft picks the manager receives.' },
+        partner_roster_id: { type: 'integer', description: 'Needed when only picks come back.' },
         league_id: { type: 'string' },
       },
       required: ['give', 'get'],

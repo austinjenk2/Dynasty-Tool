@@ -31,8 +31,9 @@ JSON.stringify(await desk.run('start_sit', { league_id: '...' }))
 | `get_team_context` | `league_id` | roster with values, record, playoff/bye/title odds, other teams |
 | `search_players` | `query`, `league_id` | id, position, team, value, who owns him |
 | `start_sit` | `league_id`, optional `player_ids` | Desk Projection, Sleeper's, Vegas props, matchup, implied total, weather, best lineup |
-| `evaluate_trade` | `give`, `get` (player ids), `league_id` | value both ways, odds before/after for both teams |
+| `evaluate_trade` | `give`, `get` (player ids), `give_picks`, `get_picks`, `partner_roster_id`, `league_id` | value both ways, odds before/after for both teams |
 | `find_trades` | `league_id`, optional `sell_player_id` / `buy_player_id` / `goal` / `partner_roster_id` | up to three offers from the trade engine, with reasons |
+| `grade` | `weeks` (array) or `week` | Desk Projection vs Hybrid vs Sleeper against actual scores, by position |
 | `scenarios` | none | Playoff Picture's Scenarios tab: what has to happen in every league |
 | `screen` | none | the text of whatever page is showing |
 | `list_picks` | `league_id`, optional `roster_id` | draft picks a team owns (season, round, original owner, value) |
@@ -59,4 +60,11 @@ the owner names one (match by name from `desk.leagues()`).
 - Name other managers by their Sleeper username.
 - Scoring outside one league uses the house line in CLAUDE.md; inside a
   league, that league's scoring is already applied by the tools.
+- Trades must be realistic, not just fair. Each find_trades offer has a
+  `likelihood` (likely / possible / long shot). A team in the playoff hunt gives up
+  at most about 3 starting pts/wk early in the season, sliding to about half
+  a point by the last regular-season week. Lead with likely
+  offers; mention a long shot only if the owner named that player, and say why.
+  Suggest a spread of values (a star, a mid-range piece, a cheaper upgrade),
+  not three of the hardest players in the league to get.
 - Never send, propose or accept anything in Sleeper. Read and display only.
