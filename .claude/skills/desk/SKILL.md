@@ -35,7 +35,8 @@ JSON.stringify(await desk.run('start_sit', { league_id: '...' }))
 | `find_trades` | `league_id`, optional `sell_player_id` / `buy_player_id` / `goal` / `partner_roster_id` | up to three offers from the trade engine, with reasons |
 | `scenarios` | none | Playoff Picture's Scenarios tab: what has to happen in every league |
 | `screen` | none | the text of whatever page is showing |
-| `load_trade` | `give`, `get`, `league_id` | lays the trade out in Trade Builder (sends nothing to Sleeper) |
+| `list_picks` | `league_id`, optional `roster_id` | draft picks a team owns (season, round, original owner, value) |
+| `load_trade` | `give`, `get` (player ids), `give_picks`, `get_picks` (`[{season, round, original_roster_id}]`), `partner_roster_id` (needed if you only receive picks), `league_id` | lays the trade out in Trade Builder (sends nothing to Sleeper) |
 | `open_page` | `page` (dashboard, lineups, decisions, playoff, builder, rankings, waiver, ...) | switches page |
 | `open_league` | `league_id`, `view: 'detail' \| 'matchup'` | opens a league |
 

@@ -40273,10 +40273,43 @@
       const mine = rosters.find(r => r.roster_id === me);
       const notMine = give.filter(id => !(mine && (mine.players || []).includes(id)));
       if (notMine.length) return { error: 'Not on your roster: ' + notMine.join(', ') };
-      const partner = rosters.find(r => r.roster_id !== me && get.length && get.every(id => (r.players || []).includes(id)));
-      if (!partner) return { error: 'The players you would receive are not all on one other roster.' };
-      window.tbLoadTrade(entry.league.league_id, partner.roster_id, give, get);
-      return { opened: 'Trade Builder', league: entry.league.name, partner: agentTeamName(entry, partner.roster_id) };
+      let partner = input.partner_roster_id != null ? rosters.find(r => r.roster_id === Number(input.partner_roster_id)) : null;
+      if (!partner && get.length) partner = rosters.find(r => r.roster_id !== me && get.every(id => (r.players || []).includes(id)));
+      if (!partner) return { error: get.length ? 'The players you would receive are not all on one other roster.' : 'Give partner_roster_id when you receive only picks.' };
+      if (get.some(id => !(partner.players || []).includes(id))) return { error: 'Not all received players are on that roster.' };
+      // Picks: {season, round, original_roster_id?}. The original owner
+      // tells two picks of the same round apart; without it the most
+      // valuable matching pick is used.
+      const owned = (rid) => (typeof ppPicksOwnedBy === 'function' ? ppPicksOwnedBy(entry, rid) : []).map(pk => ({
+        key: `pk:${pk.season}:${pk.round}:${pk.fromRosterId}`, season: String(pk.season), round: Number(pk.round), original_roster_id: pk.fromRosterId,
+        original_owner: agentTeamName(entry, pk.fromRosterId),
+        value: typeof ppPickValueFuture === 'function' ? Math.round(ppPickValueFuture(entry, pk) * 100) / 100 : 0,
+      })).sort((x, y) => y.value - x.value);
+      function pickKeys(list, rid, who) {
+        const have = owned(rid), keys = [];
+        for (const want of list || []) {
+          const hit = have.find(pk => !keys.includes(pk.key) && pk.season === String(want.season) && pk.round === Number(want.round)
+            && (want.original_roster_id == null || pk.original_roster_id === Number(want.original_roster_id)));
+          if (!hit) return { error: `${who} do not own a ${want.season} round ${want.round} pick${want.original_roster_id != null ? ' from roster ' + want.original_roster_id : ''}.`, picks_owned: have };
+          keys.push(hit.key);
+        }
+        return { keys };
+      }
+      const gp = pickKeys(input.give_picks, me, 'You'); if (gp.error) return gp;
+      const tp = pickKeys(input.get_picks, partner.roster_id, 'They'); if (tp.error) return tp;
+      window.tbLoadTrade(entry.league.league_id, partner.roster_id, give.concat(gp.keys), get.concat(tp.keys));
+      return { opened: 'Trade Builder', league: entry.league.name, partner: agentTeamName(entry, partner.roster_id), picks_loaded: gp.keys.length + tp.keys.length };
+    }
+    // Draft picks a roster owns, for load_trade.
+    async function toolListPicks(input) {
+      const entry = agentEntry(input.league_id);
+      if (!entry) return { error: 'No Sleeper league loaded.' };
+      const rid = input.roster_id != null ? Number(input.roster_id) : entry.roster.roster_id;
+      const list = (typeof ppPicksOwnedBy === 'function' ? ppPicksOwnedBy(entry, rid) : []).map(pk => ({
+        season: String(pk.season), round: Number(pk.round), original_roster_id: pk.fromRosterId, original_owner: agentTeamName(entry, pk.fromRosterId),
+        value: typeof ppPickValueFuture === 'function' ? Math.round(ppPickValueFuture(entry, pk) * 100) / 100 : 0,
+      }));
+      return { roster_id: rid, owner: agentTeamName(entry, rid), picks: list };
     }
 
     const AGENT_TOOLS = {
@@ -40287,6 +40320,7 @@
       open_player: toolOpenPlayer,
       open_league: toolOpenLeague,
       load_trade: toolLoadTrade,
+      list_picks: toolListPicks,
       find_trades: toolFindTrades,
       start_sit: toolStartSit,
     };
