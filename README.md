@@ -93,3 +93,18 @@ Three things the UI currently advertises but doesn't do:
   Sleeper account.
 - **Trade Desk scoring profile** — the sliders render but aren't wired into the
   values yet.
+
+## Asking Claude Code (owner only, no API cost)
+
+Claude Code on your own computer can drive The Desk in Chrome and answer
+questions with the site's own numbers, on your Claude subscription.
+
+1. Install Claude Code (`npm install -g @anthropic-ai/claude-code`) and
+   sign in with your Claude account.
+2. Install the Claude in Chrome extension and sign in with the same account.
+3. Open The Desk in Chrome and let your leagues load.
+4. In a terminal: `cd Dynasty-Tool && claude --chrome`, then ask, e.g.
+   "who should I start in Blitz?" or "find me a WR trade in a league I'm contending in".
+
+The page exposes `window.desk` (see `.claude/skills/desk/SKILL.md`), which
+runs the same tools as the in-site Advisor.

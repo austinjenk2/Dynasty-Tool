@@ -175,12 +175,15 @@ const TOOLS = [
   },
   {
     name: 'load_trade',
-    description: 'Load a trade into the Trade Builder so the manager can see it laid out and adjust it. Same ids as evaluate_trade; everything received must be on one other roster. Does not send or propose anything in Sleeper.',
+    description: 'Load a trade into the Trade Builder so the manager can see it laid out and adjust it. Same player ids as evaluate_trade; everything received must be on one other roster. Draft picks go in give_picks / get_picks as {season, round, original_roster_id}. Does not send or propose anything in Sleeper.',
     input_schema: {
       type: 'object',
       properties: {
         give: { type: 'array', items: { type: 'string' } },
         get: { type: 'array', items: { type: 'string' } },
+        give_picks: { type: 'array', items: { type: 'object', properties: { season: { type: 'string' }, round: { type: 'integer' }, original_roster_id: { type: 'integer' } }, required: ['season', 'round'] } },
+        get_picks: { type: 'array', items: { type: 'object', properties: { season: { type: 'string' }, round: { type: 'integer' }, original_roster_id: { type: 'integer' } }, required: ['season', 'round'] } },
+        partner_roster_id: { type: 'integer', description: 'Needed when only picks come back.' },
         league_id: { type: 'string' },
       },
       required: ['give', 'get'],
