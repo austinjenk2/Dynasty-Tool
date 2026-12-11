@@ -3503,7 +3503,7 @@
     font-size: 12.5px;
     font-weight: 600;
     color: var(--muted);
-    margin-bottom: 16px;
+    margin: 10px 0 2px;
     cursor: pointer;
   }
   .league-back:hover { color: var(--ink); }
@@ -41442,8 +41442,10 @@
       const all = prob(combos, target, me, base);
       if (all.n < 20) return null;
       const lead = won ? 'With a win' : 'With a loss';
-      if (all.p >= 0.995) return { p: all.p, text: `${lead}: <b class="cc-good">in</b>.` };
-      if (all.p <= 0.005) return { p: all.p, text: `${lead}: <b class="cc-bad">out</b>.` };
+      const yes = target === 'made' ? 'in' : 'bye locked', no = target === 'made' ? 'out' : 'no bye';
+      const odds = target === 'made' ? 'playoff odds' : 'bye odds';
+      if (all.p >= 0.995) return { p: all.p, text: `${lead}: <b class="cc-good">${yes}</b>.` };
+      if (all.p <= 0.005) return { p: all.p, text: `${lead}: <b class="cc-bad">${no}</b>.` };
       const rel = [];
       games.forEach((g, j) => {
         if (j === myGame) return;
@@ -41458,7 +41460,7 @@
       rel.sort((a, b) => b.swing - a.swing);
       const top = rel.slice(0, 6);
       const phrase = (r) => `<b>${esc(userName(entry, r.loser))}</b> loses to ${esc(userName(entry, r.winner))}`;
-      if (!top.length) return { p: all.p, text: `${lead}: ${pct(all.p)}, and no other game this week moves it much.` };
+      if (!top.length) return { p: all.p, text: `${lead}: ${pct(all.p)} ${odds}, and no other game this week moves it much.` };
       // Bucket the combinations by how many of these games go your way.
       const buckets = {};
       combos.forEach(c => {
@@ -41472,11 +41474,11 @@
       const ks = Object.keys(buckets).map(Number);
       const anyOne = (rate(0) == null || rate(0) <= 0.05) && ks.filter(k => k >= 1).every(k => rate(k) == null || rate(k) >= 0.9);
       const allOf = (rate(top.length) != null && rate(top.length) >= 0.9) && ks.filter(k => k < top.length).every(k => rate(k) == null || rate(k) <= 0.1);
-      const what = target === 'made' ? 'in' : 'the bye';
+      const what = target === 'made' ? 'in' : 'bye';
       if (top.length === 1 && (anyOne || allOf)) return { p: all.p, text: `${lead}: ${what} if ${phrase(top[0])} <span class="cc-dim">(${pct(all.p)} now)</span>.` };
       if (anyOne) return { p: all.p, text: `${lead}: ${what} if <b>any one</b> of these happens <span class="cc-dim">(${pct(all.p)} now)</span>:<ul>${top.map(r => `<li>${phrase(r)}</li>`).join('')}</ul>` };
       if (allOf) return { p: all.p, text: `${lead}: ${what} only if <b>all</b> of these happen <span class="cc-dim">(${pct(all.p)} now)</span>:<ul>${top.map(r => `<li>${phrase(r)}</li>`).join('')}</ul>` };
-      return { p: all.p, text: `${lead}: <b class="${cls(all.p)}">${pct(all.p)}</b>. What helps most:<ul>${top.map(r => `<li>${phrase(r)} <span class="cc-dim">(+${Math.round(r.swing * 100)} pts)</span></li>`).join('')}</ul>` };
+      return { p: all.p, text: `${lead}: <b class="${cls(all.p)}">${pct(all.p)}</b> ${odds}. What helps most:<ul>${top.map(r => `<li>${phrase(r)} <span class="cc-dim">(+${Math.round(r.swing * 100)}% ${odds})</span></li>`).join('')}</ul>` };
     }
 
     function recordsTable(cur, me) {
@@ -41514,7 +41516,9 @@
         if (cur.weeksLeft <= 2 && cur.nextCombos && myGame >= 0) {
           const myWinSide = g0[myGame].a === me ? 0 : 1;
           const opp = myWinSide === 0 ? g0[myGame].b : g0[myGame].a;
-          const pWin = g0[myGame].probA == null ? null : (myWinSide === 0 ? g0[myGame].probA : 1 - g0[myGame].probA);
+          // Same number The Slate shows, when it has drawn this matchup.
+          const slate = typeof __sbFieldPrevPct !== 'undefined' ? __sbFieldPrevPct[entry.league.league_id] : null;
+          const pWin = slate != null ? slate / 100 : g0[myGame].probA == null ? null : (myWinSide === 0 ? g0[myGame].probA : 1 - g0[myGame].probA);
           body += `<div class="pp-scen-vs">This week: vs <b>${esc(userName(entry, opp))}</b>${pWin != null ? ` <span class="cc-dim">· ${pct(pWin)} to win</span>` : ''}</div>`;
           [['made', ppOpen, 'Playoffs'], ['bye', byeOpen, 'Bye']].forEach(([target, open, label]) => {
             if (!open) return;
@@ -41529,7 +41533,7 @@
             if (j === myGame) return;
             const keep0 = (c) => c.sides[j] === 0, keep1 = (c) => c.sides[j] === 1;
             let swing = 0, parts = [];
-            [['made', ppOpen, 'playoffs'], ['bye', byeOpen, 'bye']].forEach(([t, open, label]) => {
+            [['made', ppOpen, 'playoff'], ['bye', byeOpen, 'bye']].forEach(([t, open, label]) => {
               if (!open) return;
               const a = prob(cur.nextCombos, t, me, keep0), b = prob(cur.nextCombos, t, me, keep1);
               if (a.n < 10 || b.n < 10) return;
@@ -41542,7 +41546,7 @@
             board.push({
               swing, league: entry.league.name,
               winner: userName(entry, forA ? g.a : g.b), loser: userName(entry, forA ? g.b : g.a),
-              parts: parts.map(x => `+${Math.round(Math.abs(x.d) * 100)} ${x.label}`).join(', '),
+              parts: parts.map(x => `+${Math.round(Math.abs(x.d) * 100)}% ${x.label} odds`).join(', '),
             });
           });
         }
@@ -41559,7 +41563,7 @@
         (cards.length ? cards.map(c => c.html).join('') : `<div class="cc-empty">${waiting ? 'The playoff odds are still being simulated. This fills in when they finish.' : 'Nothing open: every league is settled either way.'}</div>`) +
         (board.length ? `<section class="cc-league"><div class="cc-league-head"><h2>Root for, across every league</h2><span>this week, biggest swing first</span></div><div class="cc-group"><ul class="pp-scen-board">${board.slice(0, 25).map(b => `<li><b>${esc(b.winner)}</b> over ${esc(b.loser)} <span class="cc-dim">· ${esc(b.league)} · ${b.parts}</span></li>`).join('')}</ul></div></section>` : '') +
         (settled.length ? `<p class="pp-note">Settled: ${settled.join(' · ')}.</p>` : '') +
-        `<p class="pp-note">From the same ${typeof PP_SIM_RUNS !== 'undefined' ? PP_SIM_RUNS.toLocaleString() : ''} simulated seasons as the rest of Playoff Picture, using each league's own tiebreakers. "Any one of" and "all of" are read straight off the simulated combinations of this week's results; a percentage means it depends on scores, not just wins.</p>`;
+        `<p class="pp-note">From the same ${typeof PP_SIM_RUNS !== 'undefined' ? PP_SIM_RUNS.toLocaleString() : ''} simulated seasons as the rest of Playoff Picture, using each league's own tiebreakers. "Any one of" and "all of" are read straight off the simulated combinations of this week's results; a percentage means it depends on scores, not just wins. "+12% playoff odds" means that result raises your chance of making it by 12 percentage points (say, 50% to 62%).</p>`;
     }
     window.__ppScenRender = () => { if (current === 'scen') render(); };
     document.addEventListener('desk:view', (e) => { if (e.detail === 'playoff' && current === 'scen') render(); });
