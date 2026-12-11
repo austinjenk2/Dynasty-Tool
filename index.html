@@ -40822,7 +40822,7 @@
     async function call(method, season, week) {
       const r = await fetch(`/api/props?season=${encodeURIComponent(season)}&week=${encodeURIComponent(week)}`, { method });
       const data = await r.json().catch(() => ({ error: 'Bad response' }));
-      if (!r.ok || data.error) throw new Error(data.error || ('HTTP ' + r.status));
+      if (!r.ok || data.error) throw new Error(data.error || (r.status === 504 ? 'the server ran out of time' : 'HTTP ' + r.status));
       return data;
     }
     async function loadWeek(season, week) {
@@ -41138,7 +41138,7 @@
       bodyEl._results = results;
     }
 
-    let running = 0, propsNote = '';
+    let running = 0, propsNote = '', propsError = '';
     const sourceSel = document.getElementById('ccSource');
     sourceSel.addEventListener('change', refresh);
     // The server only spends credits if the stored lines are over 20 hours
@@ -41149,9 +41149,15 @@
       statusEl.textContent = 'Fetching Vegas props…';
       try {
         const d = await deskProps.refreshWeek(e0.league.season, e0.week);
-        if (d.mode === 'off') { statusEl.textContent = 'Vegas props are off: add ODDS_API_KEY to the Vercel project.'; return; }
+        if (d.mode === 'off') { propsError = 'Vegas lines are off: the server is missing its keys.'; refresh(); return; }
+        propsError = d.pull && !d.pull.pulled ? (d.pull.reason || 'The pull returned no games.') : '';
+        if (d.mode === 'live' && !d.games) propsError = 'The pull ran but saved no games. The Odds API may have no lines posted yet.';
         refresh();
-      } catch (err) { statusEl.textContent = 'Vegas props failed: ' + (err && err.message || err); }
+      } catch (err) {
+        // Kept until the next successful pull, so a redraw cannot wipe it.
+        propsError = 'Refresh failed: ' + (err && err.message || err);
+        refresh();
+      }
     });
     async function refresh() {
       const my = ++running;
@@ -41181,7 +41187,7 @@
         const ranks = await defenseRanks(season, week).catch(() => null);
         if (my !== running) return;
         draw(results, ranks);
-        statusEl.textContent = propsNote;
+        statusEl.textContent = propsError ? propsError + ' · ' + propsNote : propsNote;
       } catch (e) {
         statusEl.textContent = 'Could not build close calls: ' + (e && e.message || e);
       }

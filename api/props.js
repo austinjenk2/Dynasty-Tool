@@ -209,7 +209,9 @@ async function pullGames(key, events) {
   const base = `https://api.the-odds-api.com/v4/sports/${SPORT}`;
   let remaining = null;
   const games = [];
-  for (const ev of events) {
+  // In parallel: one at a time, a full slate ran past the function's time
+  // limit and was cut off before anything was saved.
+  await Promise.all(events.map(async (ev) => {
     const r = await fetch(`${base}/events/${ev.id}/odds?apiKey=${encodeURIComponent(key)}&regions=us&oddsFormat=american&markets=${MARKETS.join(',')}`);
     remaining = r.headers.get('x-requests-remaining') ?? remaining;
     if (r.status === 401 || r.status === 429) {
@@ -217,14 +219,14 @@ async function pullGames(key, events) {
       e.status = r.status;
       throw e;
     }
-    if (!r.ok) continue;
+    if (!r.ok) { console.log('props: event', ev.id, 'HTTP', r.status); return; }
     const data = await r.json();
     games.push({
       id: ev.id, kickoff: ev.commence_time,
       home: TEAM_ABBR[ev.home_team] || ev.home_team, away: TEAM_ABBR[ev.away_team] || ev.away_team,
       players: collectEvent(data),
     });
-  }
+  }));
   return { games, remaining };
 }
 async function weekEvents(key) {
@@ -240,11 +242,14 @@ async function weekEvents(key) {
 
 async function fullPull(key, store, state) {
   const events = await weekEvents(key);
-  const { games, remaining } = await pullGames(key, events);
-  try {
-    const idx = await injuryIndex();
-    games.forEach(g => { g.injuries = injuriesFor(g, idx); });
-  } catch (e) { /* the lines still stand without the injury baseline */ }
+  // Sleeper's injury list (the Sunday baseline) loads alongside the odds;
+  // the lines are saved even if it fails.
+  const [{ games, remaining }, idx] = await Promise.all([
+    pullGames(key, events),
+    injuryIndex().catch(e => { console.log('props: injury list failed', e.message); return null; }),
+  ]);
+  if (idx) games.forEach(g => { g.injuries = injuriesFor(g, idx); });
+  console.log('props: pulled', games.length, 'of', events.length, 'games; credits left', remaining);
   await store.save({ season: state.season, week: state.week, kind: 'full', credits_remaining: remaining, games });
   return { pulled: games.length, credits_remaining: remaining };
 }
@@ -290,15 +295,19 @@ export default async function handler(req, res) {
     }
 
     const state = q.season && q.week ? { season: String(q.season), week: Number(q.week) } : await nflState();
+    let pull = null;
     if (req.method === 'POST') {
       const rows = await store.snapshots(state.season, state.week);
       const last = rows[rows.length - 1];
-      if (!last || Date.now() - Date.parse(last.fetched_at) > REFRESH_AFTER_MS) await fullPull(key, store, state);
+      pull = (!last || Date.now() - Date.parse(last.fetched_at) > REFRESH_AFTER_MS)
+        ? await fullPull(key, store, state)
+        : { pulled: 0, reason: 'Stored lines are under 20 hours old' };
     }
     const merged = merge(await store.snapshots(state.season, state.week));
     res.setHeader('Cache-Control', req.method === 'POST' ? 'no-store' : 's-maxage=300, stale-while-revalidate=600');
-    res.status(200).json(Object.assign({ mode: 'live' }, state, merged || { games: null }));
+    res.status(200).json(Object.assign({ mode: 'live', pull }, state, merged || { games: null }));
   } catch (e) {
+    console.log('props: failed', e.message);
     res.status(e.status === 401 ? 401 : e.status === 429 ? 429 : 500).json({ error: String(e.message || 'Props unavailable') });
   }
 }
