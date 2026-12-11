@@ -31,8 +31,9 @@ JSON.stringify(await desk.run('start_sit', { league_id: '...' }))
 | `get_team_context` | `league_id` | roster with values, record, playoff/bye/title odds, other teams |
 | `search_players` | `query`, `league_id` | id, position, team, value, who owns him |
 | `start_sit` | `league_id`, optional `player_ids` | Desk Projection, Sleeper's, Vegas props, matchup, implied total, weather, best lineup |
-| `evaluate_trade` | `give`, `get` (player ids), `league_id` | value both ways, odds before/after for both teams |
+| `evaluate_trade` | `give`, `get` (player ids), `give_picks`, `get_picks`, `partner_roster_id`, `league_id` | value both ways, odds before/after for both teams |
 | `find_trades` | `league_id`, optional `sell_player_id` / `buy_player_id` / `goal` / `partner_roster_id` | up to three offers from the trade engine, with reasons |
+| `grade` | `weeks` (array) or `week` | Desk Projection vs Hybrid vs Sleeper against actual scores, by position |
 | `scenarios` | none | Playoff Picture's Scenarios tab: what has to happen in every league |
 | `screen` | none | the text of whatever page is showing |
 | `list_picks` | `league_id`, optional `roster_id` | draft picks a team owns (season, round, original owner, value) |

@@ -40144,23 +40144,46 @@
     // The trade, applied to copies of both rosters, then the whole season
     // simulated again. Both runs are fresh and share the simulation's fixed
     // seed, so the before/after gap is the trade and not run-to-run noise.
+    // Draft picks a roster owns, valued; and a resolver from
+    // [{season, round, original_roster_id?}] to those picks.
+    function agentPicksOwned(entry, rid) {
+      return (typeof ppPicksOwnedBy === 'function' ? ppPicksOwnedBy(entry, rid) : []).map(pk => ({
+        key: `pk:${pk.season}:${pk.round}:${pk.fromRosterId}`, season: String(pk.season), round: Number(pk.round), original_roster_id: pk.fromRosterId,
+        original_owner: agentTeamName(entry, pk.fromRosterId),
+        value: typeof ppPickValueFuture === 'function' ? Math.round(ppPickValueFuture(entry, pk) * 100) / 100 : 0,
+      })).sort((x, y) => y.value - x.value);
+    }
+    function agentResolvePicks(entry, list, rid, who) {
+      const have = agentPicksOwned(entry, rid), got = [];
+      for (const want of list || []) {
+        const hit = have.find(pk => !got.includes(pk) && pk.season === String(want.season) && pk.round === Number(want.round)
+          && (want.original_roster_id == null || pk.original_roster_id === Number(want.original_roster_id)));
+        if (!hit) return { error: `${who} do not own a ${want.season} round ${want.round} pick${want.original_roster_id != null ? ' from roster ' + want.original_roster_id : ''}.`, picks_owned: have };
+        got.push(hit);
+      }
+      return { picks: got };
+    }
+
     async function toolEvaluateTrade(input) {
       const entry = agentEntry(input.league_id);
       if (!entry) return { error: 'No Sleeper league loaded.' };
       if (typeof window.__ppSimulateSeason !== 'function') return { error: 'Season simulation unavailable.' };
       const dict = await window.sleeperGetPlayerDict();
       const give = (input.give || []).map(String), get = (input.get || []).map(String);
-      if (!give.length && !get.length) return { error: 'Empty trade.' };
+      if (!give.length && !get.length && !(input.give_picks || []).length && !(input.get_picks || []).length) return { error: 'Empty trade.' };
       const rosters = entry.allRosters || [];
       const me = entry.roster.roster_id;
       const mine = rosters.find(r => r.roster_id === me);
       if (!mine) return { error: 'Your roster is not loaded.' };
       const notMine = give.filter(id => !(mine.players || []).includes(id));
       if (notMine.length) return { error: 'Not on your roster: ' + notMine.map(id => agentPlayerName(dict[id]) || id).join(', ') };
-      const partner = get.length
-        ? rosters.find(r => r.roster_id !== me && get.every(id => (r.players || []).includes(id)))
-        : null;
+      const partner = input.partner_roster_id != null ? rosters.find(r => r.roster_id === Number(input.partner_roster_id))
+        : get.length ? rosters.find(r => r.roster_id !== me && get.every(id => (r.players || []).includes(id))) : null;
       if (get.length && !partner) return { error: 'The players you would receive are not all on one other roster.' };
+      if (partner && get.some(id => !(partner.players || []).includes(id))) return { error: 'Not all received players are on that roster.' };
+      if ((input.get_picks || []).length && !partner) return { error: 'Give partner_roster_id when you receive only picks.' };
+      const gp = agentResolvePicks(entry, input.give_picks, me, 'You'); if (gp.error) return gp;
+      const tp = partner ? agentResolvePicks(entry, input.get_picks, partner.roster_id, 'They') : { picks: [] }; if (tp.error) return tp;
 
       const moved = new Set(give.concat(get));
       const strip = (list) => (list || []).filter(id => !moved.has(id));
@@ -40175,9 +40198,11 @@
 
       const side = (ids) => ids.map(id => ({ id, name: agentPlayerName(dict[id]), pos: (dict[id] || {}).position || null, value: agentValue(id, dict) }));
       const sum = (list) => Math.round(list.reduce((a, p) => a + p.value, 0) * 100) / 100;
-      const gave = side(give), got = side(get);
+      const pickSide = (list) => list.map(pk => ({ pick: `${pk.season} round ${pk.round} (${pk.original_owner})`, value: pk.value }));
+      const gave = side(give).concat(pickSide(gp.picks)), got = side(get).concat(pickSide(tp.picks));
       const out = {
         you_give: gave, you_get: got,
+        picks_note: gp.picks.length || tp.picks.length ? 'Picks count in dynasty value; they do not change this season\'s odds.' : undefined,
         value_given: sum(gave), value_received: sum(got),
         value_net: Math.round((sum(got) - sum(gave)) * 100) / 100,
         you: { before: agentOddsOf(before, me), after: agentOddsOf(sim, me) },
@@ -40355,21 +40380,7 @@
       // Picks: {season, round, original_roster_id?}. The original owner
       // tells two picks of the same round apart; without it the most
       // valuable matching pick is used.
-      const owned = (rid) => (typeof ppPicksOwnedBy === 'function' ? ppPicksOwnedBy(entry, rid) : []).map(pk => ({
-        key: `pk:${pk.season}:${pk.round}:${pk.fromRosterId}`, season: String(pk.season), round: Number(pk.round), original_roster_id: pk.fromRosterId,
-        original_owner: agentTeamName(entry, pk.fromRosterId),
-        value: typeof ppPickValueFuture === 'function' ? Math.round(ppPickValueFuture(entry, pk) * 100) / 100 : 0,
-      })).sort((x, y) => y.value - x.value);
-      function pickKeys(list, rid, who) {
-        const have = owned(rid), keys = [];
-        for (const want of list || []) {
-          const hit = have.find(pk => !keys.includes(pk.key) && pk.season === String(want.season) && pk.round === Number(want.round)
-            && (want.original_roster_id == null || pk.original_roster_id === Number(want.original_roster_id)));
-          if (!hit) return { error: `${who} do not own a ${want.season} round ${want.round} pick${want.original_roster_id != null ? ' from roster ' + want.original_roster_id : ''}.`, picks_owned: have };
-          keys.push(hit.key);
-        }
-        return { keys };
-      }
+      const pickKeys = (list, rid, who) => { const r = agentResolvePicks(entry, list, rid, who); return r.error ? r : { keys: r.picks.map(pk => pk.key) }; };
       const gp = pickKeys(input.give_picks, me, 'You'); if (gp.error) return gp;
       const tp = pickKeys(input.get_picks, partner.roster_id, 'They'); if (tp.error) return tp;
       window.tbLoadTrade(entry.league.league_id, partner.roster_id, give.concat(gp.keys), get.concat(tp.keys));
