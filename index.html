@@ -5406,6 +5406,14 @@
   .proj-source-options button.is-active { border-color:var(--navy); box-shadow:inset 0 0 0 1px var(--navy); background:var(--bg); }
   .cc-props { font-size:11px; color:var(--muted); margin-top:2px; font-variant-numeric:tabular-nums; }
   .cc-empty { color:var(--muted); padding:20px 0; }
+  .pp-mode { display:flex; gap:6px; margin:6px 0 14px; }
+  .pp-mode button { border:1px solid var(--border); background:var(--surface); color:var(--ink); border-radius:999px; padding:6px 16px; font:inherit; font-weight:600; cursor:pointer; }
+  .pp-mode button.is-active { background:var(--ink); color:var(--surface); border-color:var(--ink); }
+  .pp-scen-vs { margin-bottom:8px; }
+  .pp-scen-block { margin:8px 0 12px; line-height:1.5; }
+  .pp-scen-block ul, .pp-scen-board { margin:4px 0 6px; padding-left:20px; }
+  .pp-scen-label { font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--faint); margin:10px 0 4px; }
+  .pp-scen-rec { min-width:0 !important; max-width:420px; table-layout:auto !important; }
 </style>
 <!-- Rasterizes a trade card to a canvas for the "export as image" feature
      (Trade History's camera icon) -- real, widely-used library, no key. -->
@@ -28668,6 +28676,17 @@
     // on. In every other league the two are the same.
     const h2hCounts = {};
     model.forEach(m => { h2hCounts[m.id] = new Array(ctx.regularWeeks + 1).fill(0); });
+    // For the Scenarios tab: how often each team made the playoffs and the
+    // bye at each final head-to-head win total ("go 9-3 the rest of the
+    // way and you are X%"), and the same for every combination of next
+    // week's results ("you are in if you win, or if any one of ... loses").
+    const madeByWins = {}, byeByWins = {};
+    model.forEach(m => {
+      madeByWins[m.id] = new Array(ctx.regularWeeks + 1).fill(0);
+      byeByWins[m.id] = new Array(ctx.regularWeeks + 1).fill(0);
+    });
+    const byeIdx = new Array(n).fill(false);
+    const combos = {};
     const h2h = new Array(n).fill(0);
 
     const scratch = model.map((m, i) => ({ id: m.id, idx: i, wins: 0, pf: 0, ppts: 0 }));
@@ -28756,7 +28775,7 @@
       const order = outcome.order;
       for (let i = 0; i < order.length; i++) slotCounts[order[i].id][i]++;
       const standings = outcome.standings;
-      for (let i = 0; i < n; i++) madeIdx[i] = false;
+      for (let i = 0; i < n; i++) { madeIdx[i] = false; byeIdx[i] = false; }
       for (let i = 0; i < standings.length; i++) {
         const id = standings[i].id;
         const made = i < playoffTeams;
@@ -28764,7 +28783,13 @@
         seedCounts[id][i]++;
         winsSum[id] += standings[i].wins;
         if (made) { playoffCounts[id]++; madeIdx[idxOf[id]] = true; }
-        if (i < byeSlots) byeCounts[id]++;
+        if (i < byeSlots) { byeCounts[id]++; byeIdx[idxOf[id]] = true; }
+      }
+      if (schedule.length) {
+        const key = wonSide[0].join(',');
+        const c = combos[key] || (combos[key] = { n: 0, made: new Array(n).fill(0), bye: new Array(n).fill(0) });
+        c.n++;
+        for (let i = 0; i < n; i++) { if (madeIdx[i]) c.made[i]++; if (byeIdx[i]) c.bye[i]++; }
       }
       // The field, seeded, into the bracket slots.
       let n1 = bracketSize;
@@ -28832,6 +28857,8 @@
       for (let i = 0; i < n; i++) {
         const b = Math.max(0, Math.min(ctx.regularWeeks, Math.round(h2h[i])));
         h2hCounts[model[i].id][b]++;
+        if (madeIdx[i]) madeByWins[model[i].id][b]++;
+        if (byeIdx[i]) byeByWins[model[i].id][b]++;
       }
 
       // The per-game counterfactual, and ONLY for the first
@@ -28906,6 +28933,20 @@
 
     // "If you win this week" is the first remaining week's conditional,
     // read off the same runs -- not a second guess bolted on afterwards.
+    const winOdds = {};
+    model.forEach(m => {
+      winOdds[m.id] = h2hCounts[m.id].map((c, w) => ({
+        p: c / PP_SIM_RUNS,
+        made: c ? madeByWins[m.id][w] / c : null,
+        bye: c ? byeByWins[m.id][w] / c : null,
+      }));
+    });
+    const nextCombos = Object.keys(combos).map(key => {
+      const c = combos[key], made = {}, bye = {};
+      model.forEach((m, i) => { made[m.id] = c.made[i] / c.n; bye[m.id] = c.bye[i] / c.n; });
+      return { sides: key.split(',').map(Number), n: c.n, made, bye };
+    });
+
     const ifWinProb = {}, ifLossProb = {};
     model.forEach(m => { ifWinProb[m.id] = null; ifLossProb[m.id] = null; });
     if (games.length) {
@@ -28918,7 +28959,7 @@
     return {
       slotProb, playoffProb, byeProb, avgSeed, seedProb, projWins,
       finalProb, titleProb, bracketSize, winDist,
-      ifWinProb, ifLossProb, games,
+      ifWinProb, ifLossProb, games, winOdds, nextCombos,
       teamCount, playoffTeams, byeSlots,
       regularWeeks: ctx.regularWeeks, regularGames: ctx.regularGames,
       gamesPerWeek: ctx.gamesPerWeek,
@@ -29617,6 +29658,7 @@
       await new Promise(r => setTimeout(r, 0));
     }
     if (run === ppPickModelRun && typeof onDone === 'function') onDone();
+    if (run === ppPickModelRun && window.__ppScenRender) window.__ppScenRender();
   }
   window.ppBuildPickModels = ppBuildPickModels;
 
@@ -41338,6 +41380,189 @@
     marginSel.addEventListener('change', refresh);
     document.getElementById('ccRefresh').addEventListener('click', refresh);
     document.addEventListener('desk:view', (e) => { if (e.detail === 'decisions') refresh(); });
+  })();
+
+  // ---- Scenarios (Playoff Picture) ---------------------------------------
+  // Every league where your playoff spot or bye is still open, on one page.
+  // Early in the season: your odds at each final record ("go 9-3 the rest
+  // of the way and you are 81%"). In the last two weeks: what has to
+  // happen this week, in plain words, out of the same simulation the rest
+  // of Playoff Picture reads -- every combination of this week's results,
+  // and how often you got in under each. At the bottom, one rooting list
+  // across every league. Teams are named by their manager's username.
+  (function () {
+    const view = document.querySelector('[data-view="playoff"]');
+    if (!view) return;
+    const title = view.querySelector('.page-title');
+    const mode = document.createElement('div');
+    mode.className = 'pp-mode';
+    mode.innerHTML = '<button type="button" data-ppm="picture" class="is-active">By League</button><button type="button" data-ppm="scen">Scenarios</button>';
+    title.after(mode);
+    const box = document.createElement('div');
+    box.id = 'ppScen';
+    box.hidden = true;
+    mode.after(box);
+    let current = 'picture';
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const pct = (x) => x == null ? '-' : x >= 0.995 ? '>99%' : x <= 0.005 && x > 0 ? '<1%' : Math.round(x * 100) + '%';
+    const cls = (x) => x >= 0.7 ? 'cc-good' : x <= 0.3 ? 'cc-bad' : '';
+
+    function show(m) {
+      current = m;
+      mode.querySelectorAll('[data-ppm]').forEach(b => b.classList.toggle('is-active', b.dataset.ppm === m));
+      Array.from(view.children).forEach(el => {
+        if (el === title || el === mode || el === box) return;
+        if (m === 'scen') { if (!el.hidden) { el.dataset.ppmHid = '1'; el.hidden = true; } }
+        else if (el.dataset.ppmHid) { el.hidden = false; delete el.dataset.ppmHid; }
+      });
+      box.hidden = m !== 'scen';
+      if (m === 'scen') render();
+    }
+    mode.addEventListener('click', (e) => { const b = e.target.closest('[data-ppm]'); if (b) show(b.dataset.ppm); });
+
+    function userName(entry, rosterId) {
+      const r = (entry.allRosters || []).find(x => x.roster_id === rosterId);
+      const u = r && (entry.users || []).find(x => x.user_id === r.owner_id);
+      return u ? (u.display_name || u.username || (u.metadata && u.metadata.team_name)) : 'Team ' + rosterId;
+    }
+
+    // P(target) over the combinations that pass the filter.
+    function prob(combos, target, me, keep) {
+      let n = 0, hit = 0;
+      combos.forEach(c => { if (keep(c)) { n += c.n; hit += c.n * c[target][me]; } });
+      return { p: n ? hit / n : null, n };
+    }
+
+    // What has to happen this week, for one target ('made' or 'bye') and
+    // one result of your own game.
+    function conditions(entry, cur, target, me, myGame, myWinSide, won) {
+      const combos = cur.nextCombos, games = cur.games[0].games;
+      const mineSide = won ? myWinSide : 1 - myWinSide;
+      const base = (c) => c.sides[myGame] === mineSide;
+      const all = prob(combos, target, me, base);
+      if (all.n < 20) return null;
+      const lead = won ? 'With a win' : 'With a loss';
+      if (all.p >= 0.995) return { p: all.p, text: `${lead}: <b class="cc-good">in</b>.` };
+      if (all.p <= 0.005) return { p: all.p, text: `${lead}: <b class="cc-bad">out</b>.` };
+      const rel = [];
+      games.forEach((g, j) => {
+        if (j === myGame) return;
+        const s0 = prob(combos, target, me, c => base(c) && c.sides[j] === 0);
+        const s1 = prob(combos, target, me, c => base(c) && c.sides[j] === 1);
+        if (s0.n < 10 || s1.n < 10) return;
+        const swing = Math.abs(s0.p - s1.p);
+        if (swing < 0.05) return;
+        const good = s0.p > s1.p ? 0 : 1;
+        rel.push({ j, good, swing, winner: good === 0 ? g.a : g.b, loser: good === 0 ? g.b : g.a });
+      });
+      rel.sort((a, b) => b.swing - a.swing);
+      const top = rel.slice(0, 6);
+      const phrase = (r) => `<b>${esc(userName(entry, r.loser))}</b> loses to ${esc(userName(entry, r.winner))}`;
+      if (!top.length) return { p: all.p, text: `${lead}: ${pct(all.p)}, and no other game this week moves it much.` };
+      // Bucket the combinations by how many of these games go your way.
+      const buckets = {};
+      combos.forEach(c => {
+        if (!base(c)) return;
+        let k = 0, bad = 0;
+        top.forEach(r => { if (c.sides[r.j] === r.good) k++; else if (c.sides[r.j] >= 0) bad++; });
+        const b = buckets[k] || (buckets[k] = { n: 0, hit: 0 });
+        b.n += c.n; b.hit += c.n * c[target][me];
+      });
+      const rate = (k) => buckets[k] && buckets[k].n >= 5 ? buckets[k].hit / buckets[k].n : null;
+      const ks = Object.keys(buckets).map(Number);
+      const anyOne = (rate(0) == null || rate(0) <= 0.05) && ks.filter(k => k >= 1).every(k => rate(k) == null || rate(k) >= 0.9);
+      const allOf = (rate(top.length) != null && rate(top.length) >= 0.9) && ks.filter(k => k < top.length).every(k => rate(k) == null || rate(k) <= 0.1);
+      const what = target === 'made' ? 'in' : 'the bye';
+      if (top.length === 1 && (anyOne || allOf)) return { p: all.p, text: `${lead}: ${what} if ${phrase(top[0])} <span class="cc-dim">(${pct(all.p)} now)</span>.` };
+      if (anyOne) return { p: all.p, text: `${lead}: ${what} if <b>any one</b> of these happens <span class="cc-dim">(${pct(all.p)} now)</span>:<ul>${top.map(r => `<li>${phrase(r)}</li>`).join('')}</ul>` };
+      if (allOf) return { p: all.p, text: `${lead}: ${what} only if <b>all</b> of these happen <span class="cc-dim">(${pct(all.p)} now)</span>:<ul>${top.map(r => `<li>${phrase(r)}</li>`).join('')}</ul>` };
+      return { p: all.p, text: `${lead}: <b class="${cls(all.p)}">${pct(all.p)}</b>. What helps most:<ul>${top.map(r => `<li>${phrase(r)} <span class="cc-dim">(+${Math.round(r.swing * 100)} pts)</span></li>`).join('')}</ul>` };
+    }
+
+    function recordsTable(cur, me) {
+      const rows = (cur.winOdds && cur.winOdds[me]) || [];
+      const games = cur.regularWeeks;
+      const list = rows.map((r, w) => Object.assign({ w }, r)).filter(r => r.p >= 0.005).reverse();
+      if (!list.length) return '';
+      const byes = cur.byeSlots > 0;
+      return `<table class="cc-table pp-scen-rec"><thead><tr><th>Finish</th><th>Chance</th><th>Playoffs</th>${byes ? '<th>Bye</th>' : ''}</tr></thead><tbody>${
+        list.map(r => `<tr><td><b>${r.w}-${Math.max(0, games - r.w)}</b></td><td class="cc-num cc-dim">${pct(r.p)}</td><td class="cc-num ${cls(r.made)}">${pct(r.made)}</td>${byes ? `<td class="cc-num ${cls(r.bye)}">${pct(r.bye)}</td>` : ''}</tr>`).join('')
+      }</tbody></table>`;
+    }
+
+    function render() {
+      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster);
+      const models = window.__ppPickModel || {};
+      const cards = [], settled = [], board = [];
+      let waiting = 0;
+      entries.forEach(entry => {
+        const m = models[entry.league.league_id], cur = m && m.current;
+        if (!cur || !cur.playoffProb) { waiting++; return; }
+        const me = entry.roster.roster_id;
+        const pp = cur.playoffProb[me], bye = cur.byeSlots ? cur.byeProb[me] : null;
+        if (pp == null) return;
+        const st = window.ppFreshSettings ? window.ppFreshSettings(entry, (entry.allRosters || []).find(r => r.roster_id === me) || entry.roster) : (entry.roster.settings || {});
+        const rec = `${st.wins || 0}-${st.losses || 0}${st.ties ? '-' + st.ties : ''}`;
+        const ppOpen = pp > 0.005 && pp < 0.995, byeOpen = bye != null && bye > 0.005 && bye < 0.995;
+        if (!cur.weeksLeft || (!ppOpen && !byeOpen)) {
+          settled.push(`${esc(entry.league.name)} <span class="cc-dim">${pp >= 0.995 ? (bye >= 0.995 ? 'bye locked' : 'in') : 'out'}</span>`);
+          return;
+        }
+        let body = '';
+        const g0 = cur.games && cur.games[0] && cur.games[0].games;
+        const myGame = g0 ? g0.findIndex(g => g.a === me || g.b === me) : -1;
+        if (cur.weeksLeft <= 2 && cur.nextCombos && myGame >= 0) {
+          const myWinSide = g0[myGame].a === me ? 0 : 1;
+          const opp = myWinSide === 0 ? g0[myGame].b : g0[myGame].a;
+          const pWin = g0[myGame].probA == null ? null : (myWinSide === 0 ? g0[myGame].probA : 1 - g0[myGame].probA);
+          body += `<div class="pp-scen-vs">This week: vs <b>${esc(userName(entry, opp))}</b>${pWin != null ? ` <span class="cc-dim">· ${pct(pWin)} to win</span>` : ''}</div>`;
+          [['made', ppOpen, 'Playoffs'], ['bye', byeOpen, 'Bye']].forEach(([target, open, label]) => {
+            if (!open) return;
+            const w = conditions(entry, cur, target, me, myGame, myWinSide, true);
+            const l = conditions(entry, cur, target, me, myGame, myWinSide, false);
+            if (!w && !l) return;
+            body += `<div class="pp-scen-block"><div class="pp-scen-label">${label}</div>${w ? `<div>${w.text}</div>` : ''}${l ? `<div>${l.text}</div>` : ''}</div>`;
+          });
+          // The rooting board: every other game this week, how much each
+          // result moves your playoff and bye odds.
+          g0.forEach((g, j) => {
+            if (j === myGame) return;
+            const keep0 = (c) => c.sides[j] === 0, keep1 = (c) => c.sides[j] === 1;
+            let swing = 0, parts = [];
+            [['made', ppOpen, 'playoffs'], ['bye', byeOpen, 'bye']].forEach(([t, open, label]) => {
+              if (!open) return;
+              const a = prob(cur.nextCombos, t, me, keep0), b = prob(cur.nextCombos, t, me, keep1);
+              if (a.n < 10 || b.n < 10) return;
+              const d = a.p - b.p;
+              if (Math.abs(d) >= 0.03) parts.push({ label, d });
+              swing += Math.abs(d);
+            });
+            if (!parts.length) return;
+            const forA = parts.reduce((s, x) => s + x.d, 0) > 0;
+            board.push({
+              swing, league: entry.league.name,
+              winner: userName(entry, forA ? g.a : g.b), loser: userName(entry, forA ? g.b : g.a),
+              parts: parts.map(x => `+${Math.round(Math.abs(x.d) * 100)} ${x.label}`).join(', '),
+            });
+          });
+        }
+        if (cur.weeksLeft >= 2) body += `<div class="pp-scen-label">${cur.weeksLeft <= 2 ? 'By final record' : 'Your odds by final record'}</div>` + recordsTable(cur, me);
+        cards.push({ stake: Math.min(pp, 1 - pp) + (byeOpen ? Math.min(bye, 1 - bye) / 2 : 0), html: `
+          <section class="cc-league pp-scen-card">
+            <div class="cc-league-head"><h2>${esc(entry.league.name)}</h2><span>${rec} · Playoffs <b class="${cls(pp)}">${pct(pp)}</b>${bye != null ? ` · Bye <b class="${cls(bye)}">${pct(bye)}</b>` : ''} · ${cur.weeksLeft} week${cur.weeksLeft === 1 ? '' : 's'} left</span></div>
+            <div class="cc-group">${body}</div>
+          </section>` });
+      });
+      cards.sort((a, b) => b.stake - a.stake);
+      board.sort((a, b) => b.swing - a.swing);
+      box.innerHTML =
+        (cards.length ? cards.map(c => c.html).join('') : `<div class="cc-empty">${waiting ? 'The playoff odds are still being simulated. This fills in when they finish.' : 'Nothing open: every league is settled either way.'}</div>`) +
+        (board.length ? `<section class="cc-league"><div class="cc-league-head"><h2>Root for, across every league</h2><span>this week, biggest swing first</span></div><div class="cc-group"><ul class="pp-scen-board">${board.slice(0, 25).map(b => `<li><b>${esc(b.winner)}</b> over ${esc(b.loser)} <span class="cc-dim">· ${esc(b.league)} · ${b.parts}</span></li>`).join('')}</ul></div></section>` : '') +
+        (settled.length ? `<p class="pp-note">Settled: ${settled.join(' · ')}.</p>` : '') +
+        `<p class="pp-note">From the same ${typeof PP_SIM_RUNS !== 'undefined' ? PP_SIM_RUNS.toLocaleString() : ''} simulated seasons as the rest of Playoff Picture, using each league's own tiebreakers. "Any one of" and "all of" are read straight off the simulated combinations of this week's results; a percentage means it depends on scores, not just wins.</p>`;
+    }
+    window.__ppScenRender = () => { if (current === 'scen') render(); };
+    document.addEventListener('desk:view', (e) => { if (e.detail === 'playoff' && current === 'scen') render(); });
   })();
 
 </script>
