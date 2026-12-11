@@ -5382,8 +5382,9 @@
   .cc-ask button { border:1px solid var(--border); background:transparent; color:var(--navy); border-radius:6px; padding:3px 10px; font:inherit; font-size:13px; cursor:pointer; }
   .cc-table-wrap { overflow-x:auto; }
   .cc-table { width:100%; min-width:900px; border-collapse:collapse; font-size:13px; table-layout:fixed; }
-  .cc-table th:nth-child(1) { width:25%; } .cc-table th:nth-child(2), .cc-table th:nth-child(3), .cc-table th:nth-child(4) { width:6%; } .cc-table th:nth-child(5) { width:9%; } .cc-table th:nth-child(6) { width:7%; } .cc-table th:nth-child(7) { width:7%; } .cc-table th:nth-child(8) { width:8%; } .cc-table th:nth-child(9) { width:12%; }
-  .cc-table { min-width:1000px; }
+  .cc-table { min-width:960px; table-layout:auto; }
+  .cc-table th.cc-c-player { width:24%; }
+  .cc-table th.cc-c-prop { color:var(--navy); }
   .cc-table td { overflow:hidden; text-overflow:ellipsis; }
   .cc-table th { text-align:left; color:var(--faint); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:4px 6px; white-space:nowrap; }
   .cc-table td { padding:6px; border-top:1px solid var(--border-soft); white-space:nowrap; vertical-align:middle; }
@@ -20472,7 +20473,7 @@
     document.addEventListener('click', () => { rgPanel.hidden = true; });
 
     function updateCount() {
-      const included = rgLeagueNames.length - rgBlacklist.size;
+      const included = rgLeagueNames.filter(n => !rgBlacklist.has(n)).length;
       rgCountEl.textContent = `(${included} of ${rgLeagueNames.length})`;
     }
 
@@ -21014,12 +21015,12 @@
       });
 
       rgLeagueNames = entries.map(e => e.league.name).sort();
-      // Prune any blacklisted league that's no longer connected, but leave
-      // exclusions for leagues that are still around -- this rebuild runs
-      // every sync and used to wipe the blacklist every time.
-      const currentNames = new Set(rgLeagueNames);
-      Array.from(rgBlacklist).forEach(name => { if (!currentNames.has(name)) rgBlacklist.delete(name); });
-      saveRgBlacklist();
+      // Unchecked leagues are never pruned here. This rebuild runs on every
+      // sync, including the first one after a refresh while leagues are
+      // still loading, and on weeks a team has a playoff bye or is out --
+      // pruning against whatever was loaded at that moment forgot those
+      // unchecks and they came back checked. A stale name costs nothing;
+      // the count below only counts leagues on the list.
       deskChecklistSync(rgChipsEl, rgLeagueNames, rgBlacklist);
       updateCount();
       recomputeRootingGuide();
@@ -34385,13 +34386,11 @@
     if (!entries.length) return;
     const tankList = sbGetTankList();
     const names = entries.map(e => e.league.name).sort();
-    const currentNames = new Set(names);
-    let pruned = false;
-    Array.from(tankList).forEach(n => { if (!currentNames.has(n)) { tankList.delete(n); pruned = true; } });
-    if (pruned) sbSaveTankList(tankList);
+    // Not pruned: this runs while leagues are still loading after a
+    // refresh, and pruning then forgot unchecked leagues.
     chipsEl.__names = names;
     deskChecklistSync(chipsEl, names, tankList);
-    const count = (set) => { if (countEl) countEl.textContent = `(${chipsEl.__names.length - set.size} of ${chipsEl.__names.length})`; };
+    const count = (set) => { if (countEl) countEl.textContent = `(${chipsEl.__names.filter(n => !set.has(n)).length} of ${chipsEl.__names.length})`; };
     deskChecklistWire(chipsEl, () => chipsEl.__names, sbGetTankList,
       (set) => { sbSaveTankList(set); count(set); },
       () => { if (window.renderRealScoreboard) window.renderRealScoreboard(); });
@@ -40772,6 +40771,26 @@
       if (props.anytime_td && props.anytime_td.p > 0) {
         const lambda = -Math.log(1 - Math.min(0.97, props.anytime_td.p));
         const rt = Number(s.rush_td) || 0, ct = Number(s.rec_td) || 0;
+        // Only a touchdown price (books post yardage lines later in the
+        // week, and never for some backups): the TD price is still the
+        // market's read of his role, so the yards and catches the props do
+        // not cover move with it. With a Sleeper line, its volume scales by
+        // the square root of market TDs over Sleeper's TDs -- touchdowns
+        // swing more than yards do -- held to between 0.75x and 1.3x.
+        // With no Sleeper line at all, typical volume per expected
+        // touchdown at his position stands in.
+        const missing = ['rush_yd', 'rec', 'rec_yd'].filter(k =>
+          !((k === 'rush_yd' && props.rush_yds) || (k === 'rec' && props.receptions) || (k === 'rec_yd' && props.reception_yds)));
+        if (missing.length && pos !== 'QB') {
+          const sleeperTd = rt + ct;
+          if (sleeper && sleeperTd > 0.05) {
+            const f = Math.min(1.3, Math.max(0.75, Math.sqrt(lambda / sleeperTd)));
+            missing.forEach(k => { if (s[k] != null) s[k] = Number(s[k]) * f; });
+          } else {
+            const PER_TD = { RB: { rush_yd: 100, rec: 5, rec_yd: 35 }, WR: { rush_yd: 3, rec: 11, rec_yd: 145 }, TE: { rush_yd: 0, rec: 11, rec_yd: 120 } }[pos];
+            if (PER_TD) missing.forEach(k => { s[k] = PER_TD[k] * lambda; });
+          }
+        }
         const rushShare = rt + ct > 0 ? rt / (rt + ct) : (pos === 'RB' || pos === 'QB' ? (pos === 'QB' ? 1 : 0.8) : 0.03);
         s.rush_td = lambda * rushShare;
         s.rec_td = lambda * (1 - rushShare);
@@ -41073,21 +41092,26 @@
       return `<span class="${cls}" title="${r.ppg} pts/g allowed to ${row.pos}">${ord(r.rank)}</span>`;
     }
 
-    // The lines that describe his role at his position, as the books set
-    // them: what he is expected to do, not just what it is worth.
-    function propsLine(row) {
-      const pr = row.props;
-      if (!pr) return '';
-      const ln = (m, unit) => pr[m] ? `${pr[m].line} ${unit}${pr[m].pOver >= 0.56 ? '↑' : pr[m].pOver <= 0.44 ? '↓' : ''}` : null;
-      const td = pr.anytime_td ? Math.round(pr.anytime_td.p * 100) + '% TD' : null;
-      const parts = row.pos === 'QB' ? [ln('pass_yds', 'pass yds'), ln('pass_tds', 'pass TD'), ln('rush_yds', 'rush yds'), td]
-        : row.pos === 'RB' ? [ln('rush_yds', 'rush yds'), ln('receptions', 'rec'), ln('reception_yds', 'rec yds'), td]
-        : [ln('receptions', 'rec'), ln('reception_yds', 'rec yds'), ln('rush_yds', 'rush yds'), td];
-      const txt = parts.filter(Boolean).join(' · ');
-      return txt ? `<div class="cc-props" title="Vegas lines; ↑/↓ = the over/under is favored">${esc(txt)}</div>` : '';
+    // The prop lines as their own columns. A question shows only the
+    // markets that apply to someone in it: pass lines for quarterbacks,
+    // rushing and receiving for backs and receivers.
+    const PROP_COLS = [
+      { m: 'pass_yds', h: 'Pass yds' }, { m: 'pass_tds', h: 'Pass TD' },
+      { m: 'rush_yds', h: 'Rush yds' }, { m: 'receptions', h: 'Rec' },
+      { m: 'reception_yds', h: 'Rec yds' }, { m: 'anytime_td', h: 'TD' },
+    ];
+    function propCols(rows) {
+      return PROP_COLS.filter(c => rows.some(r => r.props && r.props[c.m]));
+    }
+    function propCell(row, c) {
+      const v = row.props && row.props[c.m];
+      if (!v) return '<td class="cc-num cc-dim">-</td>';
+      if (c.m === 'anytime_td') return `<td class="cc-num" title="Chance of at least one touchdown">${Math.round(v.p * 100)}%</td>`;
+      const lean = v.pOver >= 0.56 ? '<span class="cc-good">↑</span>' : v.pOver <= 0.44 ? '<span class="cc-bad">↓</span>' : '';
+      return `<td class="cc-num" title="Line ${v.line}; over ${Math.round(v.pOver * 100)}% after the bookmaker's cut">${v.line}${lean}</td>`;
     }
 
-    function rowHtml(row, ranks) {
+    function rowHtml(row, ranks, cols) {
       const g = row.g;
       const opp = g ? (g.homeAway === 'home' ? 'vs ' : '@ ') + (g.oppAbbr || '?') : 'BYE';
       const kick = g && g.when ? new Date(g.when).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
@@ -41096,15 +41120,14 @@
         + (row.inLineup ? '<span class="cc-tag cc-tag-in">In lineup</span>' : '')
         + (row.inj ? `<span class="cc-tag cc-tag-inj">${esc(row.inj)}</span>` : '');
       return `<tr class="${row.pick ? 'cc-pick' : ''}">
-        <td class="cc-name"><a data-cc-player="${esc(row.id)}" data-name="${esc(row.name)}" data-team="${esc(row.team || '')}" data-pos="${esc(row.pos || '')}">${esc(row.name)}</a> <span class="cc-dim">${esc(row.pos || '')} ${esc(row.team || '')}</span>${tags}${propsLine(row)}</td>
+        <td class="cc-name"><a data-cc-player="${esc(row.id)}" data-name="${esc(row.name)}" data-team="${esc(row.team || '')}" data-pos="${esc(row.pos || '')}">${esc(row.name)}</a> <span class="cc-dim">${esc(row.pos || '')} ${esc(row.team || '')}</span>${tags}</td>
         <td class="cc-num"><b>${row.proj}</b></td>
         <td class="cc-num">${row.vegas != null ? row.vegas : '<span class="cc-dim">-</span>'}</td>
         <td class="cc-num cc-dim">${row.sleeper}</td>
-        <td class="cc-num cc-dim">${row.lo}–${row.hi}</td>
+        ${cols.map(c => propCell(row, c)).join('')}
         <td>${esc(opp)}</td>
         <td class="cc-num">${rankCell(ranks, row)}</td>
-        <td class="cc-num">${row.implied != null ? row.implied : '<span class="cc-dim">-</span>'}</td>
-        <td class="cc-num cc-dim">${g && g.odds ? esc([g.odds.details, g.odds.overUnder != null ? 'O/U ' + g.odds.overUnder : null].filter(Boolean).join(' · ')) : ''}</td>
+        <td class="cc-num" title="${g && g.odds ? esc([g.odds.details, g.odds.overUnder != null ? 'O/U ' + g.odds.overUnder : null].filter(Boolean).join(' · ')) : ''}">${row.implied != null ? row.implied : '<span class="cc-dim">-</span>'}</td>
         <td class="cc-dim">${esc(kick)}</td>
         <td class="cc-dim">${esc(wx)}</td>
       </tr>`;
@@ -41130,8 +41153,8 @@
               <div class="cc-ask"><div><span class="cc-slot">${esc(grp.title)}</span><b>${esc(grp.label)}</b> <span class="cc-dim">${grp.gap} pt edge</span></div>
                 <button type="button" data-cc-ask="${esc(r.entry.league.league_id)}:${gi}">Ask the Desk</button></div>
               <div class="cc-table-wrap"><table class="cc-table">
-                <thead><tr><th>Player</th><th>Proj</th><th title="Desk projection: Vegas player props turned into this league's scoring, Sleeper filling what props do not cover">Desk</th><th>Sleeper</th><th>Range</th><th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied points for his team: (over/under ± spread) ÷ 2">Vegas implied</th><th>Line</th><th>Kickoff</th><th>Weather</th></tr></thead>
-                <tbody>${grp.rows.map(row => rowHtml(row, ranks)).join('')}</tbody>
+                <thead><tr><th class="cc-c-player">Player</th><th>Proj</th><th title="Desk projection: Vegas player props turned into this league's scoring, Sleeper filling what props do not cover">Desk</th><th>Sleeper</th>${propCols(grp.rows).map(c => `<th class="cc-c-prop">${c.h}</th>`).join('')}<th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied points for his team: (over/under ± spread) ÷ 2. Hover a number for the spread and total.">Vegas implied</th><th>Kickoff</th><th>Weather</th></tr></thead>
+                <tbody>${grp.rows.map(row => rowHtml(row, ranks, propCols(grp.rows))).join('')}</tbody>
               </table></div>
             </div>`).join('')}
         </section>`).join('');
