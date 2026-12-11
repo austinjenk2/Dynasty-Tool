@@ -59,4 +59,8 @@ the owner names one (match by name from `desk.leagues()`).
 - Name other managers by their Sleeper username.
 - Scoring outside one league uses the house line in CLAUDE.md; inside a
   league, that league's scoring is already applied by the tools.
+- Trades must be realistic, not just fair. Each find_trades offer has a
+  `likelihood` (likely / possible / long shot). A team still in the playoff
+  hunt will not give up a starter for points it cannot use. Lead with likely
+  offers; mention a long shot only if the owner named that player, and say why.
 - Never send, propose or accept anything in Sleeper. Read and display only.

@@ -38125,10 +38125,13 @@
           const asked = !!opts.targetId;
           theirs.players.forEach(t => {
             if (asked ? t.id !== opts.targetId : t.value < 0.1) return;
+            // Unasked, only players a seller can spare; stars on teams in
+            // the hunt are left alone (see the long-shot rule below).
             const startsForThem = theirLine.ids.has(t.id);
-            // A contender does not move a player it is starting -- unless
-            // you have named him, in which case it is your call.
-            if (!asked && them.kind === 'contender' && startsForThem) return;
+            // A team still playing for this season does not move a player
+            // it is starting -- unless you have named him, in which case it
+            // is your call and the offer is marked as a long shot.
+            if (!asked && them.kind !== 'rebuilder' && startsForThem) return;
             const gain = lineup(myIds.concat([t.id])).total - myLine.total;
             if (!asked && gain < 0.8) return;
             // A named player can be paid for with anything; otherwise only
@@ -38145,18 +38148,28 @@
             const theirAfter = theirIds.filter(id => id !== t.id).concat(deal.pkg.filter(a => a.kind === 'player').map(a => a.id));
             const theirDelta = lineup(theirAfter).total - theirLine.total;
             let fit = 0;
+            // Would they say yes? A team in the hunt that loses starting
+            // points is selling its own title chances, however fair the value.
+            const inHunt = them.kind !== 'rebuilder';
+            const likelihood = !inHunt ? (them.ownFirst ? 'likely' : 'possible')
+              : theirDelta >= 0 ? 'likely' : theirDelta > -1.5 ? 'possible' : 'long shot';
+            if (likelihood === 'long shot') fit -= 4;
             const why = [myGain >= 0 ? `+${myGain.toFixed(1)} pts/wk to your starting lineup` : `${myGain.toFixed(1)} pts/wk to your starting lineup -- a value move, not a lineup one`];
             if (them.kind === 'rebuilder') {
               fit += them.ownFirst ? 3 : 1;
               why.push(them.ownFirst ? `${teamName(entry, r.roster_id)} is ${them.record} and owns its 1st -- losing pays them, so selling makes sense`
                 : `${teamName(entry, r.roster_id)} is ${them.record} but does not own its 1st, so less reason to sell`);
-            } else if (them.kind === 'contender') {
-              fit += theirDelta >= 0 ? 2 : -1;
-              why.push(theirDelta >= 0 ? `helps their lineup too (+${theirDelta.toFixed(1)}): ${esc(name(t))} sits on their bench` : `${esc(name(t))} is a bench piece for them`);
+            } else if (theirDelta >= 0) {
+              fit += 2;
+              why.push(`helps their lineup too (+${theirDelta.toFixed(1)}), so a team in the hunt can say yes`);
+            } else if (likelihood === 'long shot') {
+              why.push(`long shot: ${teamName(entry, r.roster_id)} is ${them.record} with ${Math.round(them.pct * 100)}% playoff odds, and this costs their lineup ${Math.abs(theirDelta).toFixed(1)} pts/wk -- a team chasing a title rarely does that, however fair the value`);
+            } else {
+              why.push(`costs their lineup ${Math.abs(theirDelta).toFixed(1)} pts/wk, small enough that a team in the hunt might take the value`);
             }
             if (deal.pkg.some(a => a.kind === 'pick')) why.push('paid in picks and players who do not start for you');
             else why.push('paid with players who do not start for you');
-            ideas.push({ entry, partner: r, them, give: deal.pkg, get: [t], giveV: deal.give, getV: t.value, net: deal.net, myGain, theirDelta, why,
+            ideas.push({ entry, partner: r, them, give: deal.pkg, get: [t], giveV: deal.give, getV: t.value, net: deal.net, myGain, theirDelta, why, likelihood,
               score: myGain * 1.0 + fit * 1.5 + deal.net * 4 - deal.pkg.length * 0.3 });
             });
           });
@@ -40150,6 +40163,7 @@
           partner_record: i.them.record,
           partner_posture: i.them.kind,
           partner_playoff_pct: i.them.pct != null ? Math.round(i.them.pct * 1000) / 10 : null,
+          likelihood: i.likelihood || null,
           you_give: i.give.map(asset),
           you_get: i.get.map(asset),
           value_given: r2(i.giveV), value_received: r2(i.getV), value_net: r2(i.net),
