@@ -5398,6 +5398,7 @@
   .cc-good { color:var(--green); font-weight:600; }
   .cc-bad { color:var(--red); font-weight:600; }
   .cc-dim { color:var(--faint); }
+  .cc-props { font-size:11px; color:var(--muted); margin-top:2px; font-variant-numeric:tabular-nums; }
   .cc-empty { color:var(--muted); padding:20px 0; }
 </style>
 <!-- Rasterizes a trade card to a canvas for the "export as image" feature
@@ -7005,9 +7006,9 @@
     </div>
     <div class="sh-toolbar">
       <label class="sh-field"><span>Within</span><select id="ccMargin"><option value="1">1 pt</option><option value="2">2 pts</option><option value="3" selected>3 pts</option><option value="5">5 pts</option></select></label>
-      <label class="sh-field"><span>Projection</span><select id="ccSource"><option value="sleeper">Sleeper</option><option value="vegas">Vegas props</option><option value="desk">Desk (blend)</option></select></label>
+      <label class="sh-field"><span>Projection</span><select id="ccSource"><option value="desk" selected>Desk</option><option value="sleeper">Sleeper</option></select></label>
       <button type="button" class="cc-refresh" id="ccRefresh">Refresh</button>
-      <button type="button" class="cc-refresh" id="ccProps">Load Vegas props</button>
+      <button type="button" class="cc-refresh" id="ccProps" title="Pulls new lines only if the stored ones are over 20 hours old">Refresh Vegas lines</button>
       <span class="cc-status" id="ccStatus"></span>
     </div>
     <div id="ccAlerts"></div>
@@ -40804,23 +40805,43 @@
       });
       return out;
     }
+    // The lines live in Supabase, written by the scheduled pulls, so
+    // everyone who opens the site reads the same copy and viewing never
+    // spends a credit. The browser keeps the last copy it read for half an
+    // hour so switching pages does not even ask the server.
     function load() { try { return JSON.parse(localStorage.getItem(STORE) || '{}'); } catch (e) { return {}; } }
+    function keep(weekKey, data) {
+      const all = load();
+      all[weekKey] = Object.assign({ read_at: Date.now() }, data);
+      const keys = Object.keys(all).sort();
+      while (keys.length > 6) delete all[keys.shift()];
+      try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) {}
+    }
     function saved(weekKey) { return load()[weekKey] || null; }
-    async function fetchWeek(weekKey) {
-      const r = await fetch('/api/props');
+    async function call(method, season, week) {
+      const r = await fetch(`/api/props?season=${encodeURIComponent(season)}&week=${encodeURIComponent(week)}`, { method });
       const data = await r.json().catch(() => ({ error: 'Bad response' }));
       if (!r.ok || data.error) throw new Error(data.error || ('HTTP ' + r.status));
-      if (data.mode !== 'live') return data;
-      // Every week's lines are kept: the free plan has no history, and
-      // these are what Desk projections will be graded against.
-      const all = load();
-      all[weekKey] = data;
-      const keys = Object.keys(all).sort();
-      while (keys.length > 40) delete all[keys.shift()];
-      try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) {}
       return data;
     }
-    return { toStats, match, saved, fetchWeek, poissonMean, yards };
+    async function loadWeek(season, week) {
+      const weekKey = season + '_' + week;
+      const have = saved(weekKey);
+      if (have && Date.now() - (have.read_at || 0) < 30 * 60e3) return have;
+      try {
+        const data = await call('GET', season, week);
+        if (data.mode === 'live' && data.games) keep(weekKey, data);
+        return data.mode === 'live' && data.games ? saved(weekKey) : (have || data);
+      } catch (e) { return have; }
+    }
+    // Pulls fresh lines only when the stored ones are over 20 hours old;
+    // otherwise the server hands back what it has. Safe to give anyone.
+    async function refreshWeek(season, week) {
+      const data = await call('POST', season, week);
+      if (data.mode === 'live' && data.games) keep(season + '_' + week, data);
+      return data;
+    }
+    return { toStats, match, saved, loadWeek, refreshWeek, poissonMean, yards };
   })();
   window.__deskProps = deskProps;
 
@@ -40943,10 +40964,9 @@
         SL[id] = Number(sbProjectionFor(id, null, league)) || 0;
         const st = props && props[id] ? deskProps.toStats(props[id], pos[id], sleeperStats[id]) : null;
         if (st) VG[id] = Number(sbProjectionFor(id, { __statsMap: { [id]: st } }, league)) || 0;
-        // Desk blend: half Sleeper, half the market, where there is one.
-        P[id] = source === 'vegas' && VG[id] != null ? VG[id]
-          : source === 'desk' && VG[id] != null ? (SL[id] + VG[id]) / 2
-          : SL[id];
+        // Desk: the market's stat line where there are props, Sleeper's
+        // where there are none (usually deep bench players).
+        P[id] = source !== 'sleeper' && VG[id] != null ? VG[id] : SL[id];
       });
       const gameOf = (id) => dict[id] && dict[id].team ? espn[dict[id].team] : null;
       const locked = (id) => { const g = gameOf(id); return !!(g && g.state && g.state !== 'pre'); };
@@ -41011,7 +41031,8 @@
             const k2 = (typeof SB_SIGMA_K !== 'undefined') ? (SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT) : 0.5;
             return {
               id, name: nameOf(p), pos: p.position, team: p.team, inj: p.injury_status || null,
-              proj: r1(P[id]), sleeper: r1(SL[id]), vegas: VG[id] != null ? r1(VG[id]) : null, lo: r1(Math.max(0, P[id] * (1 - 0.84 * k2))), hi: r1(P[id] * (1 + 0.84 * k2)),
+              proj: r1(P[id]), sleeper: r1(SL[id]), vegas: VG[id] != null ? r1(VG[id]) : null,
+              props: props && props[id] ? props[id] : null, lo: r1(Math.max(0, P[id] * (1 - 0.84 * k2))), hi: r1(P[id] * (1 + 0.84 * k2)),
               pick: base.ids.has(id), inLineup: declared.has(id), g,
               implied: g ? impliedTotal(g, p.team) : null,
             };
@@ -41051,6 +41072,20 @@
       return `<span class="${cls}" title="${r.ppg} pts/g allowed to ${row.pos}">${ord(r.rank)}</span>`;
     }
 
+    // The lines that describe his role at his position, as the books set
+    // them: what he is expected to do, not just what it is worth.
+    function propsLine(row) {
+      const pr = row.props;
+      if (!pr) return '';
+      const ln = (m, unit) => pr[m] ? `${pr[m].line} ${unit}${pr[m].pOver >= 0.56 ? '↑' : pr[m].pOver <= 0.44 ? '↓' : ''}` : null;
+      const td = pr.anytime_td ? Math.round(pr.anytime_td.p * 100) + '% TD' : null;
+      const parts = row.pos === 'QB' ? [ln('pass_yds', 'pass yds'), ln('pass_tds', 'pass TD'), ln('rush_yds', 'rush yds'), td]
+        : row.pos === 'RB' ? [ln('rush_yds', 'rush yds'), ln('receptions', 'rec'), ln('reception_yds', 'rec yds'), td]
+        : [ln('receptions', 'rec'), ln('reception_yds', 'rec yds'), ln('rush_yds', 'rush yds'), td];
+      const txt = parts.filter(Boolean).join(' · ');
+      return txt ? `<div class="cc-props" title="Vegas lines; ↑/↓ = the over/under is favored">${esc(txt)}</div>` : '';
+    }
+
     function rowHtml(row, ranks) {
       const g = row.g;
       const opp = g ? (g.homeAway === 'home' ? 'vs ' : '@ ') + (g.oppAbbr || '?') : 'BYE';
@@ -41060,7 +41095,7 @@
         + (row.inLineup ? '<span class="cc-tag cc-tag-in">In lineup</span>' : '')
         + (row.inj ? `<span class="cc-tag cc-tag-inj">${esc(row.inj)}</span>` : '');
       return `<tr class="${row.pick ? 'cc-pick' : ''}">
-        <td class="cc-name"><a data-cc-player="${esc(row.id)}" data-name="${esc(row.name)}" data-team="${esc(row.team || '')}" data-pos="${esc(row.pos || '')}">${esc(row.name)}</a> <span class="cc-dim">${esc(row.pos || '')} ${esc(row.team || '')}</span>${tags}</td>
+        <td class="cc-name"><a data-cc-player="${esc(row.id)}" data-name="${esc(row.name)}" data-team="${esc(row.team || '')}" data-pos="${esc(row.pos || '')}">${esc(row.name)}</a> <span class="cc-dim">${esc(row.pos || '')} ${esc(row.team || '')}</span>${tags}${propsLine(row)}</td>
         <td class="cc-num"><b>${row.proj}</b></td>
         <td class="cc-num">${row.vegas != null ? row.vegas : '<span class="cc-dim">-</span>'}</td>
         <td class="cc-num cc-dim">${row.sleeper}</td>
@@ -41094,7 +41129,7 @@
               <div class="cc-ask"><div><span class="cc-slot">${esc(grp.title)}</span><b>${esc(grp.label)}</b> <span class="cc-dim">${grp.gap} pt edge</span></div>
                 <button type="button" data-cc-ask="${esc(r.entry.league.league_id)}:${gi}">Ask the Desk</button></div>
               <div class="cc-table-wrap"><table class="cc-table">
-                <thead><tr><th>Player</th><th>Proj</th><th title="Fantasy points from Vegas player props in this league's scoring">Vegas</th><th>Sleeper</th><th>Range</th><th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied points for his team: (over/under ± spread) ÷ 2">Vegas implied</th><th>Line</th><th>Kickoff</th><th>Weather</th></tr></thead>
+                <thead><tr><th>Player</th><th>Proj</th><th title="Desk projection: Vegas player props turned into this league's scoring, Sleeper filling what props do not cover">Desk</th><th>Sleeper</th><th>Range</th><th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied points for his team: (over/under ± spread) ÷ 2">Vegas implied</th><th>Line</th><th>Kickoff</th><th>Weather</th></tr></thead>
                 <tbody>${grp.rows.map(row => rowHtml(row, ranks)).join('')}</tbody>
               </table></div>
             </div>`).join('')}
@@ -41105,13 +41140,14 @@
     let running = 0, propsNote = '';
     const sourceSel = document.getElementById('ccSource');
     sourceSel.addEventListener('change', refresh);
-    // Spends Odds API credits (about 96 a full week), so only on a click.
+    // The server only spends credits if the stored lines are over 20 hours
+    // old, so this is safe for anyone with the link.
     document.getElementById('ccProps').addEventListener('click', async () => {
       const e0 = Object.values(window.sleeperLeagueData || {}).find(e => e && e.league);
       if (!e0) return;
       statusEl.textContent = 'Fetching Vegas props…';
       try {
-        const d = await deskProps.fetchWeek(e0.league.season + '_' + e0.week);
+        const d = await deskProps.refreshWeek(e0.league.season, e0.week);
         if (d.mode === 'off') { statusEl.textContent = 'Vegas props are off: add ODDS_API_KEY to the Vercel project.'; return; }
         refresh();
       } catch (err) { statusEl.textContent = 'Vegas props failed: ' + (err && err.message || err); }
@@ -41131,9 +41167,12 @@
         const espn = window.sleeperGetEspnGameData ? await window.sleeperGetEspnGameData(week, season).catch(() => ({})) : {};
         const margin = Number(marginSel.value) || 3;
         const weekKey = season + '_' + week;
-        const saved = deskProps.saved(weekKey);
+        const saved = await deskProps.loadWeek(season, week);
         const props = saved && saved.games ? deskProps.match(saved.games, dict) : null;
-        propsNote = saved && saved.games ? `Vegas props from ${new Date(saved.fetched_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} · ${Object.keys(props).length} players${saved.credits_remaining != null ? ' · ' + saved.credits_remaining + ' credits left' : ''}` : 'No Vegas props loaded for this week';
+        const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+        propsNote = saved && saved.games
+          ? `Vegas lines from ${when(saved.fetched_at)}${saved.updated_at ? ` · ${saved.updated_games.join(', ')} re-pulled ${when(saved.updated_at)} after injuries` : ''} · ${Object.keys(props).length} players matched${saved.credits_remaining != null ? ' · ' + saved.credits_remaining + ' credits left' : ''}`
+          : 'No Vegas lines for this week yet. They pull automatically Thursday morning.';
         const results = entries.map(e => analyzeLeague(e, dict, espn || {}, margin, props, sourceSel.value));
         if (my !== running) return;
         draw(results, null);
