@@ -18,6 +18,38 @@
 import Anthropic from '@anthropic-ai/sdk';
 
 const MODEL = process.env.AGENT_MODEL || 'claude-opus-5-5';
+// Start/sit and other quick lookups go to the small model: they are a
+// tool call and a short read of the numbers, and cost a fraction as much.
+const QUICK_MODEL = process.env.AGENT_QUICK_MODEL || 'claude-haiku-5-5';
+
+function firstQuestion(messages) {
+  const m = messages[0];
+  if (!m) return '';
+  if (typeof m.content === 'string') return m.content;
+  return (m.content || []).filter(b => b && b.type === 'text').map(b => b.text).join(' ');
+}
+function isQuick(messages) {
+  const q = firstQuestion(messages).toLowerCase();
+  if (/trade|offer|sell|buy|fair|worth|value|rebuild|contend/.test(q)) return false;
+  return /\b(start|sit|bench|flex|lineup|who should i play)\b/.test(q);
+}
+
+// Cache the conversation so far: every step of the agent loop resends
+// the whole history, so marking the newest turn lets the next step read
+// it back at a tenth of the price. The block is copied, not mutated.
+function withCacheBreakpoint(messages) {
+  const out = messages.slice();
+  const last = out[out.length - 1];
+  if (!last) return out;
+  const content = typeof last.content === 'string'
+    ? [{ type: 'text', text: last.content }]
+    : (last.content || []).map(b => Object.assign({}, b));
+  if (content.length) {
+    content[content.length - 1] = Object.assign({}, content[content.length - 1], { cache_control: { type: 'ephemeral' } });
+  }
+  out[out.length - 1] = Object.assign({}, last, { content });
+  return out;
+}
 const MAX_MESSAGES = 60;
 
 const SYSTEM = `You are the advisor inside The Desk, a dynasty fantasy football tool. You work for one manager across their own Sleeper leagues, and you sit inside the app next to what they are looking at.
@@ -29,7 +61,7 @@ What the tools give you:
 - search_players: resolve a name to an id, with who rosters him.
 - find_trades: offers built by the app's trade engine. Give sell_player_id to sell someone (goal 'points' gets back players who raise your weekly lineup, 'value' the most dynasty value with picks allowed, 'youth' younger players and picks), buy_player_id to find what it takes to get someone, or neither for the best moves for this team. Each idea comes with the value both ways, the lineup change for both teams, and the other team's record and posture, which is what decides whether they would say yes.
 - evaluate_trade: re-simulates the season with a trade applied and returns playoff, bye and title odds before and after for both teams. Use it on the one or two offers you actually recommend.
-- start_sit: this week's options with Sleeper's projection in this league's scoring, a likely range, injury status, kickoff, opponent, the betting line and the team total it implies, and weather.
+- start_sit: this week's options with the Desk projection (built from Vegas player props, Sleeper filling gaps) in this league's scoring, Sleeper's projection beside it, the player's prop lines, injury status, kickoff, opponent, the betting line and the team total it implies, and weather.
 - open_page, open_player, open_league and load_trade change what the manager is looking at. They never change a roster, lineup or league, and nothing is ever sent in Sleeper.
 
 Working style:
@@ -97,7 +129,7 @@ const TOOLS = [
   },
   {
     name: 'start_sit',
-    description: "This week's lineup decision for the manager's team in one league: each startable player (or just player_ids) with Sleeper's projection in this league's scoring, a likely range, injury status, whether he is in the current lineup, kickoff, opponent, the betting line, over/under and implied team total, and weather; plus the best lineup by projection.",
+    description: "This week's lineup decision for the manager's team in one league: each startable player (or just player_ids) with the Desk projection in this league's scoring, Sleeper's projection beside it, his Vegas prop lines, injury status, whether he is in the current lineup, kickoff, opponent, the betting line, over/under and implied team total, and weather; plus the best lineup by projection.",
     input_schema: {
       type: 'object',
       properties: {
@@ -181,20 +213,22 @@ export default async function handler(req, res) {
 
   const client = new Anthropic();
   try {
+    const quick = body.tier === 'full' ? false : (body.tier === 'quick' || isQuick(messages));
     const response = await client.beta.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
+      model: quick ? QUICK_MODEL : MODEL,
+      max_tokens: quick ? 4000 : 16000,
       system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
       tools: TOOLS,
-      output_config: { effort: 'medium' },
+      ...(quick ? {} : { output_config: { effort: 'medium' } }),
       // A request the model declines is re-run on a fallback model
       // inside the same call rather than coming back empty.
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      messages,
+      messages: withCacheBreakpoint(messages),
     });
     res.status(200).json({
       mode: 'live',
+      model: quick ? 'quick' : 'full',
       content: response.content,
       stop_reason: response.stop_reason,
     });
