@@ -7008,7 +7008,7 @@
   <div data-view="decisions">
     <div class="page-title">
       <h1>Close Calls</h1>
-      <p>Every lineup decision across your leagues that is close enough to think about. Each question is one slot: the starters and bench players who could fill it within the margin: start 2 of 3 QBs, start 1 of 2 TEs, sit 1 of 3 flexes. Best marks the highest projections. Projections are Sleeper's, scored with each league's own settings; Vegas implied is the team's points from the spread and over/under. Best ball leagues, players on IR and leagues unchecked on The Slate are left out. Matchup rank is fantasy points allowed to the position this season on the house line, 1st being the softest defense.</p>
+      <p>Every lineup decision across your leagues that is close enough to think about. Each question is one slot: the starters and bench players who could fill it within the margin: start 2 of 3 QBs, start 1 of 2 TEs, sit 1 of 3 flexes. Best marks the highest projections. Proj is the Desk Projection (Vegas player props by default; change it in Settings), scored with each league's own settings; Vegas implied is the team's points from the spread and over/under. Best ball leagues, players on IR and leagues unchecked on The Slate are left out. Matchup rank is fantasy points allowed to the position this season on the house line, 1st being the softest defense.</p>
     </div>
     <div class="sh-toolbar">
       <label class="sh-field"><span>Within</span><select id="ccMargin"><option value="1">1 pt</option><option value="2">2 pts</option><option value="3" selected>3 pts</option><option value="5">5 pts</option></select></label>
@@ -13402,8 +13402,8 @@
     </div>
 
     <div class="settings-panel">
-      <div class="settings-label">Projections</div>
-      <div class="settings-sub">Where every weekly projection on the site comes from -- The Slate, Close Calls, win odds, the advisor. Each is scored with that league's own settings. Players with no Vegas lines (usually deep bench) use Sleeper's either way.</div>
+      <div class="settings-label">Desk Projection</div>
+      <div class="settings-sub">Where the Desk Projection -- every weekly projection on the site -- comes from -- The Slate, Close Calls, win odds, the advisor. Each is scored with that league's own settings. Players with no Vegas lines (usually deep bench) use Sleeper's either way.</div>
       <div class="proj-source-options" id="projSourceOptions">
         <button type="button" data-proj="lines"><b>Vegas lines</b><span>Player props from the sportsbooks, turned into fantasy points. Default.</span></button>
         <button type="button" data-proj="hybrid"><b>Hybrid</b><span>Halfway between Vegas and Sleeper.</span></button>
@@ -40153,8 +40153,8 @@
           id, name: agentPlayerName(p), pos: p.position || null, nfl: p.team || null,
           injury: p.injury_status || null,
           projected: r1(proj),
-          // About a 20th-80th percentile week.
-          range: [r1(Math.max(0, proj - 0.84 * k * proj)), r1(proj + 0.84 * k * proj)],
+          sleeper_projected: window.__sleeperProjectionStatsRaw ? r1(Number(sbProjectionFor(id, { __statsMap: window.__sleeperProjectionStatsRaw }, league)) || 0) : r1(proj),
+          vegas_props: window.__deskPropsById && window.__deskPropsById[id] ? window.__deskPropsById[id] : null,
           in_current_lineup: declared.has(id),
           game: g ? {
             opponent: (g.homeAway === 'home' ? 'vs ' : '@ ') + (g.oppAbbr || '?'),
@@ -40178,7 +40178,7 @@
         lineup_slots: (league.roster_positions || []).filter(s => s !== 'BN' && s !== 'IR' && s !== 'TAXI'),
         best_lineup_by_projection: best,
         players,
-        note: 'Projections are Sleeper’s, scored with this league’s settings. A player whose game has started can no longer be moved.',
+        note: 'projected is the Desk Projection (Vegas player props by default, per Settings); sleeper_projected is Sleeper’s own. Both use this league’s scoring. A player whose game has started can no longer be moved.',
       };
     }
 
@@ -41242,7 +41242,7 @@
               <div class="cc-ask"><div><span class="cc-slot">${esc(grp.title)}</span><b>${esc(grp.label)}</b> <span class="cc-dim">${grp.gap} pt edge</span></div>
                 <button type="button" data-cc-ask="${esc(r.entry.league.league_id)}:${gi}">Ask the Desk</button></div>
               <div class="cc-table-wrap"><table class="cc-table">
-                <thead><tr><th class="cc-c-player">Player</th><th>Proj</th><th title="Desk projection: Vegas player props turned into this league's scoring, Sleeper filling what props do not cover">Desk</th><th>Sleeper</th>${propCols(grp.rows).map(c => `<th class="cc-c-prop">${c.h}</th>`).join('')}<th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied points for his team: (over/under ± spread) ÷ 2. Hover a number for the spread and total.">Vegas implied</th><th>Kickoff</th><th>Weather</th></tr></thead>
+                <thead><tr><th class="cc-c-player">Player</th><th title="Desk Projection: the source chosen in Settings">Desk Proj</th><th title="Vegas player props turned into this league's scoring, Sleeper filling what props do not cover">Vegas</th><th>Sleeper</th>${propCols(grp.rows).map(c => `<th class="cc-c-prop">${c.h}</th>`).join('')}<th>Opp</th><th title="Points allowed to the position, 1st = softest">Matchup</th><th title="Vegas implied points for his team: (over/under ± spread) ÷ 2. Hover a number for the spread and total.">Vegas implied</th><th>Kickoff</th><th>Weather</th></tr></thead>
                 <tbody>${grp.rows.map(row => rowHtml(row, ranks, propCols(grp.rows))).join('')}</tbody>
               </table></div>
             </div>`).join('')}

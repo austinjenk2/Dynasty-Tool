@@ -61,7 +61,7 @@ What the tools give you:
 - search_players: resolve a name to an id, with who rosters him.
 - find_trades: offers built by the app's trade engine. Give sell_player_id to sell someone (goal 'points' gets back players who raise your weekly lineup, 'value' the most dynasty value with picks allowed, 'youth' younger players and picks), buy_player_id to find what it takes to get someone, or neither for the best moves for this team. Each idea comes with the value both ways, the lineup change for both teams, and the other team's record and posture, which is what decides whether they would say yes.
 - evaluate_trade: re-simulates the season with a trade applied and returns playoff, bye and title odds before and after for both teams. Use it on the one or two offers you actually recommend.
-- start_sit: this week's options with Sleeper's projection in this league's scoring, a likely range, injury status, kickoff, opponent, the betting line and the team total it implies, and weather.
+- start_sit: this week's options with the Desk projection (built from Vegas player props, Sleeper filling gaps) in this league's scoring, Sleeper's projection beside it, the player's prop lines, injury status, kickoff, opponent, the betting line and the team total it implies, and weather.
 - open_page, open_player, open_league and load_trade change what the manager is looking at. They never change a roster, lineup or league, and nothing is ever sent in Sleeper.
 
 Working style:
@@ -129,7 +129,7 @@ const TOOLS = [
   },
   {
     name: 'start_sit',
-    description: "This week's lineup decision for the manager's team in one league: each startable player (or just player_ids) with Sleeper's projection in this league's scoring, a likely range, injury status, whether he is in the current lineup, kickoff, opponent, the betting line, over/under and implied team total, and weather; plus the best lineup by projection.",
+    description: "This week's lineup decision for the manager's team in one league: each startable player (or just player_ids) with the Desk projection in this league's scoring, Sleeper's projection beside it, his Vegas prop lines, injury status, whether he is in the current lineup, kickoff, opponent, the betting line, over/under and implied team total, and weather; plus the best lineup by projection.",
     input_schema: {
       type: 'object',
       properties: {
