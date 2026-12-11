@@ -9,14 +9,17 @@
 //                                   friend pressing refresh cannot burn
 //                                   the month's credits
 //   GET  /api/props?cron=thursday   the weekly full pull (Vercel cron)
-//   GET  /api/props?cron=sunday     Sunday, an hour before the 1pm ET games
-//                                   (after inactives, which land ~90 minutes
-//                                   before kickoff): re-pull only the games
+//   GET  /api/props?cron=window     About an hour before each kickoff
+//                                   window (Thursday, Saturday, Sunday
+//                                   early/late/night, Monday), after
+//                                   inactives land ~90 minutes out:
+//                                   re-pull only the games in that window
 //                                   where a player who matters to the
-//                                   lines has been ruled out since
-//                                   Thursday. A Gibbs scratch moves the
+//                                   lines has been ruled out since the
+//                                   last pull. A Gibbs scratch moves the
 //                                   spread, the total and every other
 //                                   Lion's props; a backup's does not.
+//                                   No such news, no credits.
 //
 // Credits: one credit per market per game, six markets, so ~96 for a
 // sixteen-game week and ~6 a game on Sunday. Free plan: 500 a month.
@@ -40,7 +43,10 @@ const MARKETS = [
   'player_receptions', 'player_reception_yds', 'player_anytime_td',
 ];
 const REFRESH_AFTER_MS = 20 * 3600e3;
-const SUNDAY_MAX_GAMES = 6;
+const WINDOW_MAX_GAMES = 6;
+// Vercel's free plan fires a cron somewhere in its hour, so a window run
+// looks at games kicking off in the next two and a half hours.
+const WINDOW_AHEAD_MS = 150 * 60e3;
 
 const TEAM_ABBR = {
   'Arizona Cardinals': 'ARI', 'Atlanta Falcons': 'ATL', 'Baltimore Ravens': 'BAL', 'Buffalo Bills': 'BUF',
@@ -256,14 +262,15 @@ async function fullPull(key, store, state) {
   return { pulled: games.length, credits_remaining: remaining };
 }
 
-async function sundayPull(key, store, state) {
+async function windowPull(key, store, state) {
   const merged = merge(await store.snapshots(state.season, state.week));
   if (!merged) return fullPull(key, store, state);
   const idx = await injuryIndex();
   const now = Date.now();
   const changed = [];
   merged.games.forEach(g => {
-    if (Date.parse(g.kickoff) < now) return;
+    const t = Date.parse(g.kickoff);
+    if (t < now || t > now + WINDOW_AHEAD_MS) return;
     const before = g.injuries || {};
     const nowSt = injuriesFor(g, idx);
     const hits = Object.keys(g.players || {}).filter(name =>
@@ -271,7 +278,7 @@ async function sundayPull(key, store, state) {
     if (hits.length) changed.push({ id: g.id, who: hits });
   });
   if (!changed.length) return { pulled: 0, reason: 'No significant injuries since the last pull' };
-  const ids = new Set(changed.slice(0, SUNDAY_MAX_GAMES).map(c => c.id));
+  const ids = new Set(changed.slice(0, WINDOW_MAX_GAMES).map(c => c.id));
   const events = (await weekEvents(key)).filter(e => ids.has(e.id));
   const { games, remaining } = await pullGames(key, events);
   games.forEach(g => { g.injuries = injuriesFor(g, idx); });
@@ -291,7 +298,7 @@ export default async function handler(req, res) {
         return;
       }
       const state = await nflState();
-      const out = q.cron === 'sunday' ? await sundayPull(key, store, state) : await fullPull(key, store, state);
+      const out = (q.cron === 'window' || q.cron === 'sunday') ? await windowPull(key, store, state) : await fullPull(key, store, state);
       res.status(200).json(Object.assign({ mode: 'live' }, state, out));
       return;
     }

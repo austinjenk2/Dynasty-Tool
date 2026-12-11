@@ -40895,6 +40895,9 @@
   // 'hybrid' -- the Vegas and Sleeper stat lines averaged
   // 'sleeper'-- Sleeper's projections as they come
   const DESK_PROJ_KEY = 'deskProjectionSource';
+  const DESK_OUT = /^(Out|IR|PUP|Sus|NA)$/i;
+  const DESK_ZERO = { pass_yd: 0, pass_td: 0, rush_yd: 0, rush_td: 0, rec: 0, rec_yd: 0, rec_td: 0 };
+  window.deskIsOut = (p) => !!(p && DESK_OUT.test(p.injury_status || ''));
   window.deskProjectionSource = () => {
     const v = localStorage.getItem(DESK_PROJ_KEY);
     return v === 'sleeper' || v === 'hybrid' ? v : 'lines';
@@ -40915,10 +40918,18 @@
     if (!raw || !live) return;
     Object.keys(raw).forEach(id => { live[id] = raw[id]; });
     const mode = window.deskProjectionSource(), props = window.__deskPropsById;
-    if (mode === 'sleeper' || !props) return;
     const dict = window.__sleeperPlayerDict || {};
+    // Ruled out in Sleeper means zero, whatever the books still have up --
+    // a market that has not caught up yet is not a reason to start him.
+    if (mode !== 'sleeper' && props) {
+      Object.keys(props).forEach(id => {
+        if (dict[id] && DESK_OUT.test(dict[id].injury_status || '')) live[id] = Object.assign({}, DESK_ZERO);
+      });
+    }
+    if (mode === 'sleeper' || !props) return;
     Object.keys(props).forEach(id => {
       const pos = dict[id] && dict[id].position;
+      if (dict[id] && DESK_OUT.test(dict[id].injury_status || '')) return;
       const vegas = deskProps.toStats(props[id], pos, raw[id]);
       if (!vegas) return;
       if (mode === 'lines' || !raw[id]) { live[id] = vegas; return; }
@@ -41071,7 +41082,7 @@
         pos[id] = dict[id] ? dict[id].position : null;
         SL[id] = Number(sbProjectionFor(id, rawMap, league)) || 0;
         const st = props && props[id] ? deskProps.toStats(props[id], pos[id], sleeperStats[id]) : null;
-        if (st) VG[id] = Number(sbProjectionFor(id, { __statsMap: { [id]: st } }, league)) || 0;
+        if (st) VG[id] = window.deskIsOut && window.deskIsOut(dict[id]) ? 0 : (Number(sbProjectionFor(id, { __statsMap: { [id]: st } }, league)) || 0);
         // The projection source chosen in Settings: the market's line where
         // there are props, Sleeper's where there are none.
         P[id] = source === 'sleeper' || VG[id] == null ? SL[id]
