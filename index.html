@@ -40297,6 +40297,35 @@
     }
     window.__deskAgentTools = AGENT_TOOLS;
 
+    // ---- Claude Code bridge ---------------------------------------------
+    // Claude Code on the owner's own computer drives this page through the
+    // Claude in Chrome extension, calling these from the page's JavaScript.
+    // Same tools as the Advisor, no API key and no server: the model is the
+    // owner's own Claude subscription. See .claude/skills/desk/SKILL.md.
+    window.desk = {
+      tools: () => Object.keys(AGENT_TOOLS).concat(['scenarios', 'screen']),
+      leagues: () => agentEntries().map(e => {
+        const st = e.roster.settings || {};
+        return { league_id: e.league.league_id, name: e.league.name, record: `${st.wins || 0}-${st.losses || 0}${st.ties ? '-' + st.ties : ''}`,
+          me: agentTeamName(e, e.roster.roster_id), best_ball: !!(e.league.settings && e.league.settings.best_ball) };
+      }),
+      async run(name, input) {
+        if (name === 'scenarios') return window.desk.scenarios();
+        if (name === 'screen') return window.desk.screen();
+        return agentRunTool(name, input);
+      },
+      // Playoff Picture's Scenarios tab as text: odds, "in if...", rooting board.
+      scenarios() {
+        if (typeof window.__ppScenText !== 'function') return { error: 'Open Playoff Picture once so the odds simulate.' };
+        return window.__ppScenText();
+      },
+      // What the visible page says, for "what am I looking at".
+      screen() {
+        const v = document.querySelector('[data-view].is-active');
+        return (v || document.body).innerText.replace(/\n{3,}/g, '\n\n').slice(0, 12000);
+      },
+    };
+
     // ---- Offline advisor ------------------------------------------------
     // No model: split "trade A and B for C" into names, resolve them, run
     // the trade, describe the numbers. Anything else gets the team summary.
@@ -41566,6 +41595,7 @@
         `<p class="pp-note">From the same ${typeof PP_SIM_RUNS !== 'undefined' ? PP_SIM_RUNS.toLocaleString() : ''} simulated seasons as the rest of Playoff Picture, using each league's own tiebreakers. "Any one of" and "all of" are read straight off the simulated combinations of this week's results; a percentage means it depends on scores, not just wins. "+12% playoff odds" means that result raises your chance of making it by 12 percentage points (say, 50% to 62%).</p>`;
     }
     window.__ppScenRender = () => { if (current === 'scen') render(); };
+    window.__ppScenText = () => { render(); return box.innerText.replace(/\n{3,}/g, '\n\n'); };
     document.addEventListener('desk:view', (e) => { if (e.detail === 'playoff' && current === 'scen') render(); });
   })();
 
