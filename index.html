@@ -7071,21 +7071,22 @@
           </div>
           <p>Your starters versus your opponents across all scheduled matchups. Tap a player for the league list.</p>
           <div class="rg-key" id="rgScoreKey">
-            <div class="rg-key-title">How Leverage works</div>
+            <div class="rg-key-title">How the Rooting Score works</div>
             <p class="rg-key-line">One question: what is one point from this player worth to you?</p>
             <ol class="rg-key-steps">
               <li><b>In each matchup, how far does a point move you?</b> Slide your projected total by one point and watch your win odds. A coin flip moves a lot; a game you are 95% to win barely moves; a settled one does not move at all.</li>
               <li><b>Weight each league.</b> Half its share of your buy-ins, half an equal share per league &mdash; so a $100 league outweighs a $50 one without two $50 leagues losing to a single $100.</li>
-              <li><b>Add them up.</b> That sum, in percent, is the number: how much your matchups move combined if he scores one more point. It is a rate, not a total, so it measures how exposed you are to him rather than how good he is: two players in the same leagues and the same matchups read the same, whatever either is projected for.</li>
+              <li><b>Add them up.</b> That sum is how much your matchups move combined if he scores one more point. It is a rate, not a total, so it measures how exposed you are to him rather than how good he is.</li>
+              <li><b>Put it on a scale of 100.</b> The sum goes through a fixed curve, so the score means the same thing every week. 100 is the most a player can matter; green is root for, red is root against.</li>
             </ol>
             <p class="rg-key-line">It moves all afternoon, and in both directions. A matchup tightening
               steepens it. So does the clock &mdash; as starters finish there is less left to wash a point
               out, so the same 50/50 is worth about three times more at four o&rsquo;clock than it was at
-              one. It reads 0.00% once he cannot add to his day. Open any player to see the sum.</p>
+              one. It reads 0 once he cannot add to his day. Open any player to see the sum.</p>
             <div class="rg-key-scale">
-              <span class="rg-key-chip rg-key-zero">0.00%</span><span class="rg-key-cap">played out, out, or nothing riding on him</span>
-              <span class="rg-key-chip rg-key-pos">1.6%</span><span class="rg-key-cap">about one coin-flip matchup before kickoff</span>
-              <span class="rg-key-chip rg-key-pos">5%+</span><span class="rg-key-cap">he moves your whole week</span>
+              <span class="rg-key-chip rg-key-zero">0</span><span class="rg-key-cap">played out, out, or nothing riding on him</span>
+              <span class="rg-key-chip rg-key-pos">40</span><span class="rg-key-cap">about one coin-flip matchup before kickoff</span>
+              <span class="rg-key-chip rg-key-pos">80+</span><span class="rg-key-cap">he moves your whole week</span>
             </div>
           </div>
         </div>
@@ -7094,7 +7095,7 @@
           <div class="exp-search" id="rgSearchWrap" style="max-width:220px"><input type="text" id="rgSearchInput" placeholder="Search player..."></div>
           <div class="rg-leagues-toggle" id="rgLeaguesBtn">&#9881; Tanking Teams / Irrelevant Leagues <span id="rgLeaguesCount">(18 of 18)</span></div>
           <div class="rg-sort-toggle" id="rgSortToggle">
-            <button type="button" class="rg-sort-toggle-btn active" data-rg-sort="score" title="What one point from him is worth to you: how far your win odds move per point, added up across every matchup he is in, weighted half by your buy-in and half by being one of your leagues. Positive means root for him, negative means root against. It updates live as matchups tighten or run away, and reads 0.00 once he cannot add to his day.">Leverage</button>
+            <button type="button" class="rg-sort-toggle-btn active" data-rg-sort="score" title="Rooting Score, 0 to 100: how much one point from him moves your win odds, added up across every matchup he is in and weighted by what each league is worth to you, on a fixed curve so a number means the same every week. Positive means root for him, negative means root against. It updates live, and reads 0 once he cannot add to his day.">Score</button>
             <button type="button" class="rg-sort-toggle-btn" data-rg-sort="value">Leagues</button>
             <button type="button" class="rg-sort-toggle-btn" data-rg-sort="leagues">$</button>
           </div>
@@ -14392,7 +14393,7 @@
     // Sign it here rather than there: every other caller of that formatter
     // wants the unsigned zero.
     if (mode === 'score' && m.noProj && !m.settled) {
-      return m.lean > 0 ? '+0.00%' : (m.lean < 0 ? '\u22120.00%' : '0.00%');
+      return m.lean > 0 ? '+0' : (m.lean < 0 ? '\u22120' : '0');
     }
     if (mode === 'score') return sbWinsAtStakeText(m.delta);
     if (mode === 'swing') return `${m.delta > 0 ? '+' : '\u2212'}${Math.abs(m.delta).toFixed(2)}%`;
@@ -20293,6 +20294,10 @@
       `<div class="rg-lev-row rg-lev-total">` +
         `<span class="rg-lev-name">Per point</span>` +
         `<span class="rg-lev-state"></span>` +
+        `<span class="rg-lev-v ${totCls}">${sbWinsAtStakePct(score)}</span></div>` +
+      `<div class="rg-lev-row rg-lev-total">` +
+        `<span class="rg-lev-name">Rooting Score</span>` +
+        `<span class="rg-lev-state">out of 100</span>` +
         `<span class="rg-lev-v ${totCls}">${sbWinsAtStakeText(score)}</span></div>` +
       `<div class="rg-lev-note">What one point from him is worth in each matchup, weighted by ` +
       `what that league is worth to you. A close matchup moves a lot per point; one already won ` +
@@ -32102,7 +32107,7 @@
         const tip = (typeof sbRootingMeaning === 'function')
           ? sbRootingMeaning(stake, remaining) : '';
         rootBits.push(`<span class="${cls}" title="${sbFieldEsc(tip)}">`
-          + `${sbWinsAtStakeText(stake)} per point`
+          + `${sbWinsAtStakePct(stake)} per point`
           + `</span><span class="gc-stat-root-n">${lev.leagues.length} league${lev.leagues.length === 1 ? '' : 's'}</span>`);
       }
       const line = gcStatLine(r.s);
@@ -32583,11 +32588,28 @@
   // league weighted by its buy-in (the weights average 1, so with equal
   // buy-ins it is the plain sum). One coin-flip matchup early on a Sunday
   // is about +1.6%.
-  function sbWinsAtStakeText(wins) {
+  // The raw figure, in percent per point, for the breakdown that adds it up.
+  function sbWinsAtStakePct(wins) {
     const w = Number(wins) || 0;
     if (Math.abs(w) < 0.005) return '0.00%';
     return (w > 0 ? '+' : '\u2212') + Math.abs(w).toFixed(2) + '%';
   }
+  // The Rooting Score shown on the badge: the same figure on a fixed 0-100
+  // curve, 100 * (1 - e^(-|x| / 3.1)). Fixed, not relative to the week, so a
+  // 70 means the same thing every Sunday: about one coin-flip matchup
+  // before kickoff reads ~40, a whole week riding on him reads 80+.
+  const SB_ROOT_SCALE = 3.1;
+  function sbRootingScore100(wins) {
+    const w = Number(wins) || 0;
+    return Math.sign(w) * Math.round(100 * (1 - Math.exp(-Math.abs(w) / SB_ROOT_SCALE)));
+  }
+  function sbWinsAtStakeText(wins) {
+    const n = sbRootingScore100(wins);
+    if (n === 0) return '0';
+    return (n > 0 ? '+' : '\u2212') + Math.abs(n);
+  }
+  window.sbRootingScore100 = sbRootingScore100;
+  window.sbWinsAtStakePct = sbWinsAtStakePct;
 
   // The sentence under the number, in the same unit.
   // ------------------------------------------------------------------
@@ -32751,7 +32773,7 @@
   // league is weighted, and the two steps from there to the number.
   function sbRootingScoreExplain(name, levLeagues, weights, stake, remaining) {
     const lines = [];
-    lines.push(`${name || 'This player'} — ${sbWinsAtStakeText(stake)} win probability per point, across your matchups`);
+    lines.push(`${name || 'This player'} — Rooting Score ${sbWinsAtStakeText(stake)} of 100 (${sbWinsAtStakePct(stake)} win probability per point, across your matchups)`);
     lines.push(stake > 0 ? 'Root FOR him.' : (stake < 0 ? 'Root AGAINST him.' : 'Neutral — nothing to gain either way.'));
     lines.push('');
     // The one line that makes the number mean something, before any of the
