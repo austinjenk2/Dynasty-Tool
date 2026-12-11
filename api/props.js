@@ -9,7 +9,9 @@
 //                                   friend pressing refresh cannot burn
 //                                   the month's credits
 //   GET  /api/props?cron=thursday   the weekly full pull (Vercel cron)
-//   GET  /api/props?cron=sunday     Sunday morning: re-pull only the games
+//   GET  /api/props?cron=sunday     Sunday, an hour before the 1pm ET games
+//                                   (after inactives, which land ~90 minutes
+//                                   before kickoff): re-pull only the games
 //                                   where a player who matters to the
 //                                   lines has been ruled out since
 //                                   Thursday. A Gibbs scratch moves the
