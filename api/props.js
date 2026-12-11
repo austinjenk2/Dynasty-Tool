@@ -11,6 +11,7 @@
 //   GET  /api/props?cron=thursday   the weekly full pull (Vercel cron)
 //   GET  /api/props?cron=window     About an hour before each kickoff
 //                                   window (Thursday, Saturday, Sunday
+//                                   morning international games, Sunday
 //                                   early/late/night, Monday), after
 //                                   inactives land ~90 minutes out:
 //                                   re-pull only the games in that window
