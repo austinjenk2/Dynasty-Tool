@@ -5399,6 +5399,9 @@
   .cc-good { color:var(--green); font-weight:600; }
   .cc-bad { color:var(--red); font-weight:600; }
   .cc-dim { color:var(--faint); }
+  .pm-props { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+  .pm-prop { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--surface-2, rgba(0,0,0,.05)); color: var(--muted); }
+  .pm-prop b { color: var(--ink); font-weight: 600; margin-right: 3px; }
   .proj-grade { margin-top: 14px; display: grid; gap: 8px; justify-items: start; }
   .proj-grade table { width: auto; }
   .proj-source-options { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
@@ -35732,6 +35735,38 @@
       </div>
       <div class="pm-note">${[p.college, p.number != null ? '#' + p.number : null].filter(Boolean).join(' &middot; ')}</div>
     `;
+
+    // This week: the Desk Projection (house scoring), Sleeper's beside it,
+    // and the prop lines it was built from.
+    {
+      const strip = (o) => { if (!o) return null; const c = Object.assign({}, o); ['pts_ppr', 'pts_half_ppr', 'pts_std'].forEach(k => delete c[k]); return c; };
+      const live = window.__sleeperProjectionStats || {}, raw = window.__sleeperProjectionStatsRaw || {};
+      const desk = live[playerId] ? sbHouseScore(playerId, strip(live[playerId]), dict) : null;
+      const slp = raw[playerId] ? sbHouseScore(playerId, strip(raw[playerId]), dict) : null;
+      const props = (window.__deskPropsById || {})[playerId];
+      const LBL = { pass_yds: 'Pass yds', pass_tds: 'Pass TD', rush_yds: 'Rush yds', receptions: 'Rec', reception_yds: 'Rec yds', anytime_td: 'Any TD' };
+      const lines = props ? Object.keys(LBL).filter(k => props[k]).map(k => {
+        const m = props[k];
+        if (m.p != null) return `<span class="pm-prop"><b>${LBL[k]}</b> ${Math.round(m.p * 100)}%</span>`;
+        const lean = m.pOver > 0.53 ? ' &uarr;' : m.pOver < 0.47 ? ' &darr;' : '';
+        return `<span class="pm-prop"><b>${LBL[k]}</b> ${m.line}${lean}</span>`;
+      }).join('') : '';
+      const out = window.deskIsOut && window.deskIsOut(p);
+      if (desk != null || slp != null) {
+        const src = window.deskProjectionSource ? window.deskProjectionSource() : 'lines';
+        html += `
+      <div class="pm-section-label">THIS WEEK</div>
+      <div class="ld-stats">
+        <div class="ld-stat-cell"><div class="ld-stat-label">DESK PROJECTION</div><div class="ld-stat-value">${desk != null ? desk.toFixed(1) : '&mdash;'}</div></div>
+        <div class="ld-stat-divider"></div>
+        <div class="ld-stat-cell"><div class="ld-stat-label">SLEEPER</div><div class="ld-stat-value">${slp != null ? slp.toFixed(1) : '&mdash;'}</div></div>
+        <div class="ld-stat-divider"></div>
+        <div class="ld-stat-cell"><div class="ld-stat-label">SOURCE</div><div class="ld-stat-value" style="font-size:13px">${out ? 'Ruled out' : src === 'sleeper' ? 'Sleeper' : !props ? 'Sleeper (no lines)' : src === 'hybrid' ? 'Hybrid' : 'Vegas lines'}</div></div>
+      </div>
+      ${lines ? `<div class="pm-props">${lines}</div>` : ''}
+      <div class="pm-note">House scoring: 5pt pass TD, full PPR, TE +0.5. Each league's own scoring applies on its pages.</div>`;
+      }
+    }
 
     const { season: projSeason } = pmCurrentSeasonWeek();
     const proj = await pmSeasonProjWithRank(playerId, dict, projSeason);
