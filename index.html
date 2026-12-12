@@ -5422,6 +5422,35 @@
   .rc-pop-big span { font-size: 14px; font-weight: 500; color: var(--muted); font-family: inherit; }
   .rc-pop-card p { font-size: 14px; color: var(--muted); line-height: 1.5; }
   .rc-pop-btns { display: flex; gap: 12px; align-items: center; margin-top: 14px; }
+  .rc-tile.rc-win { border-color: rgba(47,138,78,.35); background: linear-gradient(180deg, rgba(47,138,78,.10), transparent 70%); }
+  .rc-tile.rc-loss { border-color: rgba(200,16,46,.28); background: linear-gradient(180deg, rgba(200,16,46,.08), transparent 70%); }
+  .rc-tile.rc-star { border-color: rgba(184,134,11,.45); background: linear-gradient(180deg, rgba(184,134,11,.14), transparent 75%); }
+  .rc-tile.rc-bust { border-color: rgba(200,16,46,.22); }
+  .rc-face { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+  .rc-hs { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; background: var(--border); vertical-align: middle; margin-right: 8px; flex: 0 0 auto; }
+  .rc-hs-lg { width: 46px; height: 46px; border-radius: 50%; object-fit: cover; background: var(--border); flex: 0 0 auto; }
+  .rc-hs-xl { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; background: var(--border); flex: 0 0 auto; }
+  .rc-plist { list-style: none; padding-left: 0; }
+  .rc-plist li { display: flex; align-items: center; gap: 2px; padding: 2px 0; }
+  .rc-plist li .cc-num { margin-left: auto; padding-left: 8px; font-weight: 600; }
+  .rc-llist { list-style: none; padding-left: 0; }
+  .rc-llist li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 3px 0; }
+  .rc-lg { width: 22px; height: 22px; border-radius: 6px; object-fit: cover; margin-right: 6px; flex: 0 0 auto; }
+  .rc-lg-blank { display: inline-flex; align-items: center; justify-content: center; background: var(--navy, #2c3e55); color: #fff; font-size: 11px; font-weight: 700; }
+  .rc-pop-card { padding: 0 !important; overflow: hidden; }
+  .rc-pop-head { padding: 22px 26px 18px; color: #fff; background: linear-gradient(135deg, #24344a, #3d5573); }
+  .rc-pop-head.is-good { background: linear-gradient(135deg, #1d5a3c, #2f8a4e 60%, #5aa66a); }
+  .rc-pop-head.is-bad { background: linear-gradient(135deg, #5a1d27, #a3313f 60%, #c8505c); }
+  .rc-pop-k { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; opacity: .85; }
+  .rc-pop-head .rc-pop-big { color: #fff; font-size: 56px; line-height: 1.05; margin: 6px 0 2px; }
+  .rc-pop-sub { font-size: 14px; opacity: .9; }
+  .rc-pop-body { padding: 18px 26px 22px; }
+  .rc-pop-star { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+  .rc-pop-star b { display: block; font-family: 'Source Serif 4', serif; font-size: 20px; }
+  .rc-pop-star span { font-size: 13px; color: var(--muted); }
+  .rc-pop-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 10px 0; }
+  .rc-pop-stats b { display: block; font-family: 'Source Serif 4', serif; font-size: 22px; }
+  .rc-pop-stats span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
   .rc-h { font-family: 'Source Serif 4', serif; font-size: 18px; margin: 18px 0 4px; color: var(--ink); }
   .rc-chart { width: 100%; max-width: 640px; height: auto; display: block; margin: 4px 0; }
   .rc-axis { stroke: var(--border); } .rc-mid { stroke: var(--border); stroke-dasharray: 3 4; }
@@ -22464,7 +22493,9 @@
         // The week's Vegas lines (a free read of the shared copy) are in
         // hand before the projections land, so the swap below happens
         // before anything is drawn from them.
-        if (typeof window.deskPrepareProps === 'function') await window.deskPrepareProps(season, week);
+        // Started alongside the Sleeper requests rather than before them;
+        // waited on just before the projections are applied (see below).
+        const propsReady = typeof window.deskPrepareProps === 'function' ? window.deskPrepareProps(season, week) : null;
         const [rosters, allMatchups, allUsers, projections, allTransactions, trendingAdds, allTradedPicks, allPrevRosters] = await Promise.all([
           // null (not []) on failure -- a transient fetch error here used to
           // silently collapse a league's whole roster list to empty, which
@@ -22525,6 +22556,13 @@
             return prevRosters;
           })),
         ]);
+        // The Vegas lines, if they are not in yet, get a short grace period
+        // and are otherwise applied whenever they land (the next draw uses them).
+        if (propsReady) {
+          const late = await Promise.race([propsReady.then(() => false), new Promise(r => setTimeout(() => r(true), 800))]);
+          if (window.deskApplyProjectionSource) window.deskApplyProjectionSource();
+          if (late) propsReady.then(() => { if (window.deskApplyProjectionSource) window.deskApplyProjectionSource(); if (window.deskDataChanged) window.deskDataChanged(); });
+        }
         // Everything downloaded, in one object: drawn by the same function
         // whether it came from Sleeper just now or from the copy saved last
         // visit, and saved for next time once it is drawn.
@@ -34502,8 +34540,23 @@
   //   Bubble      playoffs 25%+
   //   Full Tank   under 25%, playoffs 10% or less, bottom two in points for
   //   Retool      under 25% otherwise: out of it, but not scoring like it
+  // The last tier worked out for each league is kept, so a fresh load
+  // counts the same leagues from the first paint instead of counting every
+  // league until the simulation lands and then changing its mind.
+  const DESK_TIER_AUTO = 'deskTierAuto_v1';
+  let deskTierAutoMem = null;
+  function deskTierAutoStore() {
+    if (!deskTierAutoMem) { try { deskTierAutoMem = JSON.parse(localStorage.getItem(DESK_TIER_AUTO) || '{}'); } catch (e) { deskTierAutoMem = {}; } }
+    return deskTierAutoMem;
+  }
   function deskSuggestTier(entry) {
     if (!entry || !entry.roster) return null;
+    const t = deskSuggestTierLive(entry), mem = deskTierAutoStore(), name = entry.league.name;
+    if (t == null) return mem[name] || null;
+    if (mem[name] !== t) { mem[name] = t; try { localStorage.setItem(DESK_TIER_AUTO, JSON.stringify(mem)); } catch (e) {} }
+    return t;
+  }
+  function deskSuggestTierLive(entry) {
     const o = window.ppTeamOdds ? window.ppTeamOdds(entry, entry.roster.roster_id) : null;
     if (!o || o.playoff == null) return null;
     if (o.playoff >= 0.85 && (o.title == null || o.title >= 0.2)) return 'juggernaut';
@@ -41220,6 +41273,12 @@
       const weekKey = season + '_' + week;
       const have = saved(weekKey);
       if (have && Date.now() - (have.read_at || 0) < 30 * 60e3) return have;
+      // Older copy in hand: use it now and refresh it in the background,
+      // so a load never waits on the lines.
+      if (have && have.games) {
+        call('GET', season, week).then(data => { if (data.mode === 'live' && data.games) keep(weekKey, data); }).catch(() => {});
+        return have;
+      }
       try {
         const data = await call('GET', season, week);
         if (data.mode === 'live' && data.games) keep(weekKey, data);
@@ -42039,6 +42098,11 @@
     function median(a) { const s = a.slice().sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; }
     function rec(w, l, t) { return `${w}-${l}${t ? '-' + t : ''}`; }
     function ordinal(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+    // Faces and logos: a headshot beside every player, the league's own
+    // avatar beside every league.
+    const hs = (id, cls) => typeof sbHeadshotUrl === 'function' && id ? `<img class="${cls || 'rc-hs'}" src="${sbHeadshotUrl(id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '';
+    const lgAv = (e) => e && e.league && e.league.avatar ? `<img class="rc-lg" src="https://sleepercdn.com/avatars/thumbs/${e.league.avatar}" alt="" loading="lazy" onerror="this.remove()">` : `<span class="rc-lg rc-lg-blank">${e && e.league ? esc(e.league.name.slice(0, 1)) : ''}</span>`;
+    const tone = (w, l) => w > l ? ' rc-win' : w < l ? ' rc-loss' : '';
 
     // Next week's swing in one league: playoff and bye odds with a win
     // against with a loss, read off the simulated combinations.
@@ -42137,8 +42201,8 @@
       const C = sumRec(games.filter(g => g.contending)), A = sumRec(games);
       const top = (map, key, n, desc = true) => Object.values(map).filter(o => key !== 'over' || (o.nProj && (desc ? o.over > 0 : o.over < 0)))
         .sort((a, b) => desc ? b[key] - a[key] : a[key] - b[key]).slice(0, n);
-      const pl = (o, key) => `<li><b>${esc(pName(dict, o.id))}</b> <span class="cc-num">${key === 'over' ? (o.over >= 0 ? '+' : '&minus;') + Math.abs(o.over).toFixed(1) : o.pts.toFixed(1)}</span> <span class="cc-dim">${o.leagues.length > 1 ? o.leagues.length + ' leagues' : esc(o.leagues[0])}</span></li>`;
-      const list = (arr, key) => arr.length ? `<ol class="rc-list">${arr.map(o => pl(o, key)).join('')}</ol>` : '<p class="cc-dim">—</p>';
+      const pl = (o, key) => `<li>${hs(o.id)}<b>${esc(pName(dict, o.id))}</b> <span class="cc-num">${key === 'over' ? (o.over >= 0 ? '+' : '&minus;') + Math.abs(o.over).toFixed(1) : o.pts.toFixed(1)}</span> <span class="cc-dim">${o.leagues.length > 1 ? o.leagues.length + ' leagues' : esc(o.leagues[0])}</span></li>`;
+      const list = (arr, key) => arr.length ? `<ol class="rc-list rc-plist">${arr.map(o => pl(o, key)).join('')}</ol>` : '<p class="cc-dim">—</p>';
 
       // Weekly extras
       const cg = games.filter(g => g.contending);
@@ -42210,11 +42274,11 @@
         const s = nextSwing(e), o = window.ppTeamOdds ? window.ppTeamOdds(e, e.roster.roster_id) : null;
         if (!s || !o) return;
         const who = esc(userOf(e, s.opp));
-        if (o.playoff < 0.995 && s.playoff[0] >= 0.995) watch.push(`<li><b>${esc(e.league.name)}</b>: beat ${who} and you're <b class="cc-good">in</b></li>`);
-        if (s.bye && o.bye < 0.995 && s.bye[0] >= 0.995) watch.push(`<li><b>${esc(e.league.name)}</b>: beat ${who} and the <b class="cc-good">bye is yours</b></li>`);
-        if (o.playoff > 0.005 && s.playoff[1] <= 0.005) watch.push(`<li><b>${esc(e.league.name)}</b>: lose to ${who} and you're <b class="cc-bad">out</b></li>`);
+        if (o.playoff < 0.995 && s.playoff[0] >= 0.995) watch.push(`<li>${lgAv(e)}<b>${esc(e.league.name)}</b>: beat ${who} and you're <b class="cc-good">in</b></li>`);
+        if (s.bye && o.bye < 0.995 && s.bye[0] >= 0.995) watch.push(`<li>${lgAv(e)}<b>${esc(e.league.name)}</b>: beat ${who} and the <b class="cc-good">bye is yours</b></li>`);
+        if (o.playoff > 0.005 && s.playoff[1] <= 0.005) watch.push(`<li>${lgAv(e)}<b>${esc(e.league.name)}</b>: lose to ${who} and you're <b class="cc-bad">out</b></li>`);
       });
-      window.__deskRecapSummary = { week, C, A, potw: potw ? { name: pName(dict, potw.id), pts: potw.pts, leagues: potw.leagues.length } : null,
+      window.__deskRecapSummary = { week, C, A, potw: potw ? { id: potw.id, name: pName(dict, potw.id), pts: potw.pts, leagues: potw.leagues.length } : null,
         benchLost, flips: flips.length, close: close.length, lucky: C.lucky, unlucky: C.unlucky };
 
       // Season
@@ -42259,7 +42323,7 @@
         movers.push({ g, dp: b.p - a.p, db: a.b != null && b.b != null ? b.b - a.b : null, a, b });
       });
       movers.sort((x, y) => Math.abs(y.dp) + Math.abs(y.db || 0) - Math.abs(x.dp) - Math.abs(x.db || 0));
-      const mv = (m) => `<li><b>${m.g.res === 'W' ? 'Win' : m.g.res === 'L' ? 'Loss' : 'Tie'}</b> vs ${esc(m.g.opp || '')} <span class="cc-dim">· ${esc(m.g.e.league.name)}</span> — playoffs ${pct(m.a.p)} &rarr; <b>${pct(m.b.p)}</b>${m.db != null && Math.abs(m.db) >= 0.01 ? `, bye ${pct(m.a.b)} &rarr; <b>${pct(m.b.b)}</b>` : ''}</li>`;
+      const mv = (m) => `<li>${lgAv(m.g.e)}<b class="${m.g.res === 'W' ? 'cc-good' : m.g.res === 'L' ? 'cc-bad' : ''}">${m.g.res === 'W' ? 'Win' : m.g.res === 'L' ? 'Loss' : 'Tie'}</b> vs ${esc(m.g.opp || '')} <span class="cc-dim">· ${esc(m.g.e.league.name)}</span> — playoffs ${pct(m.a.p)} &rarr; <b>${pct(m.b.p)}</b>${m.db != null && Math.abs(m.db) >= 0.01 ? `, bye ${pct(m.a.b)} &rarr; <b>${pct(m.b.b)}</b>` : ''}</li>`;
 
       // Deadlines in the next two weeks, and next week's biggest games.
       const dls = entries.filter(e => { const d = e.league.settings && e.league.settings.trade_deadline; return d && d >= live && d <= live + 1; })
@@ -42277,10 +42341,10 @@
           <div class="cc-group"${open ? '' : ' hidden'}>
             ${games.length ? `
             <div class="rc-tiles">
-              <div class="rc-tile"><div class="rc-k">Contenders</div><div class="rc-v">${rec(C.w, C.l, C.t)}</div><div class="rc-s">Juggernaut, Contender, Bubble</div></div>
-              <div class="rc-tile"><div class="rc-k">All leagues</div><div class="rc-v">${rec(A.w, A.l, A.t)}</div><div class="rc-s">${A.n} games</div></div>
-              <div class="rc-tile"><div class="rc-k">Vs the median</div><div class="rc-v">${rec(C.mw, C.ml)}</div><div class="rc-s">contenders</div></div>
-              <div class="rc-tile"><div class="rc-k">All-play</div><div class="rc-v">${rec(C.aw, C.al)}</div><div class="rc-s">${C.aw + C.al ? Math.round(C.aw / (C.aw + C.al) * 100) : 0}% of every team, every league</div></div>
+              <div class="rc-tile${tone(C.w, C.l)}"><div class="rc-k">Contenders</div><div class="rc-v">${rec(C.w, C.l, C.t)}</div><div class="rc-s">Juggernaut, Contender, Bubble</div></div>
+              <div class="rc-tile${tone(A.w, A.l)}"><div class="rc-k">All leagues</div><div class="rc-v">${rec(A.w, A.l, A.t)}</div><div class="rc-s">${A.n} games</div></div>
+              <div class="rc-tile${tone(C.mw, C.ml)}"><div class="rc-k">Vs the median</div><div class="rc-v">${rec(C.mw, C.ml)}</div><div class="rc-s">contenders</div></div>
+              <div class="rc-tile${tone(C.aw, C.al)}"><div class="rc-k">All-play</div><div class="rc-v">${rec(C.aw, C.al)}</div><div class="rc-s">${C.aw + C.al ? Math.round(C.aw / (C.aw + C.al) * 100) : 0}% of every team, every league</div></div>
               <div class="rc-tile"><div class="rc-k">Lucky wins</div><div class="rc-v">${C.lucky}</div><div class="rc-s">won while under the median</div></div>
               <div class="rc-tile"><div class="rc-k">Unlucky losses</div><div class="rc-v">${C.unlucky}</div><div class="rc-s">lost while over the median</div></div>
             </div>
@@ -42293,32 +42357,32 @@
               <div><div class="pp-scen-label">Bailed you out (theirs, under projection)</div>${list(top(agP, 'over', 5, false), 'over')}</div>
             </div>
             <div class="rc-tiles">
-              <div class="rc-tile"><div class="rc-k">Player of the week</div><div class="rc-v rc-v-sm">${potw ? esc(pName(dict, potw.id)) : '—'}</div><div class="rc-s">${potw ? potw.pts.toFixed(1) + ' pts' + (potw.leagues.length > 1 ? ' across ' + potw.leagues.length + ' leagues' : ' · ' + esc(potw.leagues[0])) : ''}</div></div>
-              <div class="rc-tile"><div class="rc-k">Biggest bust</div><div class="rc-v rc-v-sm">${bust && bust.over < 0 ? esc(pName(dict, bust.id)) : '—'}</div><div class="rc-s">${bust && bust.over < 0 ? '&minus;' + Math.abs(bust.over).toFixed(1) + ' under projection' + (bust.leagues.length > 1 ? ', ' + bust.leagues.length + ' leagues' : '') : ''}</div></div>
+              <div class="rc-tile rc-star"><div class="rc-k">Player of the week</div><div class="rc-face">${potw ? hs(potw.id, 'rc-hs-lg') : ''}<div class="rc-v rc-v-sm">${potw ? esc(pName(dict, potw.id)) : '—'}</div></div><div class="rc-s">${potw ? potw.pts.toFixed(1) + ' pts' + (potw.leagues.length > 1 ? ' across ' + potw.leagues.length + ' leagues' : ' · ' + esc(potw.leagues[0])) : ''}</div></div>
+              <div class="rc-tile rc-bust"><div class="rc-k">Biggest bust</div><div class="rc-face">${bust && bust.over < 0 ? hs(bust.id, 'rc-hs-lg') : ''}<div class="rc-v rc-v-sm">${bust && bust.over < 0 ? esc(pName(dict, bust.id)) : '—'}</div></div><div class="rc-s">${bust && bust.over < 0 ? '&minus;' + Math.abs(bust.over).toFixed(1) + ' under projection' + (bust.leagues.length > 1 ? ', ' + bust.leagues.length + ' leagues' : '') : ''}</div></div>
               <div class="rc-tile"><div class="rc-k">Left on the bench</div><div class="rc-v">${benchLost.toFixed(1)}</div><div class="rc-s">${flips.length ? `<b>${flips.length}</b> loss${flips.length === 1 ? '' : 'es'} a best lineup would have won` : 'no loss a best lineup would have won'}</div></div>
               <div class="rc-tile"><div class="rc-k">Best score</div><div class="rc-v rc-v-sm">${byRank[0] ? byRank[0].pts.toFixed(1) : '—'}</div><div class="rc-s">${byRank[0] ? `${byRank[0].rank === 1 ? 'top' : ordinal(byRank[0].rank)} of ${byRank[0].teams} · ${esc(byRank[0].e.league.name)}` : ''}</div></div>
               <div class="rc-tile"><div class="rc-k">Worst score</div><div class="rc-v rc-v-sm">${byRank.length > 1 ? byRank[byRank.length - 1].pts.toFixed(1) : '—'}</div><div class="rc-s">${byRank.length > 1 ? `${ordinal(byRank[byRank.length - 1].rank)} of ${byRank[byRank.length - 1].teams} · ${esc(byRank[byRank.length - 1].e.league.name)}` : ''}</div></div>
             </div>
             ${worstBench && worstBench.opt - worstBench.pts >= 1 ? `<p class="rc-line">Costliest bench: <b>${esc(pName(dict, worstBench.benchStar))}</b> scored ${worstBench.benchStarPts.toFixed(1)} on your bench in ${esc(worstBench.e.league.name)} (${(worstBench.opt - worstBench.pts).toFixed(1)} left on the bench there${worstBench.res === 'L' && worstBench.opt > worstBench.op ? ', and it was the difference' : ''}).</p>` : ''}
-            ${close.length ? `<div class="pp-scen-label">Closest games</div><ul class="rc-list">${close.slice(0, 6).map(g => `<li><b class="${g.res === 'W' ? 'cc-good' : g.res === 'L' ? 'cc-bad' : ''}">${g.res === 'W' ? 'Won' : g.res === 'L' ? 'Lost' : 'Tied'}</b> by ${Math.abs(g.pts - g.op).toFixed(1)} vs ${esc(g.opp || '')} <span class="cc-dim">· ${esc(g.e.league.name)}${g.decider ? ` · ${esc(pName(dict, g.decider))} ${Number(g.deciderPts).toFixed(1)}` : ''}</span></li>`).join('')}</ul>` : ''}
+            ${close.length ? `<div class="pp-scen-label">Closest games</div><ul class="rc-list rc-llist">${close.slice(0, 6).map(g => `<li>${lgAv(g.e)}<b class="${g.res === 'W' ? 'cc-good' : g.res === 'L' ? 'cc-bad' : ''}">${g.res === 'W' ? 'Won' : g.res === 'L' ? 'Lost' : 'Tied'}</b> by ${Math.abs(g.pts - g.op).toFixed(1)} vs ${esc(g.opp || '')} <span class="cc-dim">· ${esc(g.e.league.name)}${g.decider ? ` · ${esc(pName(dict, g.decider))} ${Number(g.deciderPts).toFixed(1)}` : ''}</span></li>`).join('')}</ul>` : ''}
             <p class="pp-note">Players, luck and the bench count your contending leagues; a player in several leagues is added up across them. Projections are Sleeper's for that week, in each league's scoring.</p>` : `<p class="cc-dim">No finished games for week ${week}.</p>`}
 
             <h3 class="rc-h">Season so far</h3>
             <div class="rc-tiles">
-              <div class="rc-tile"><div class="rc-k">Contenders</div><div class="rc-v">${rec(sc.w, sc.l, sc.t)}</div><div class="rc-s">all leagues ${rec(sa.w, sa.l, sa.t)}</div></div>
-              <div class="rc-tile"><div class="rc-k">Clinched</div><div class="rc-v">${clinched}</div><div class="rc-s">${byeLock} with the bye locked</div></div>
-              <div class="rc-tile"><div class="rc-k">Eliminated</div><div class="rc-v">${out}</div><div class="rc-s">of ${entries.length} leagues</div></div>
+              <div class="rc-tile${tone(sc.w, sc.l)}"><div class="rc-k">Contenders</div><div class="rc-v">${rec(sc.w, sc.l, sc.t)}</div><div class="rc-s">all leagues ${rec(sa.w, sa.l, sa.t)}</div></div>
+              <div class="rc-tile rc-win"><div class="rc-k">Clinched</div><div class="rc-v">${clinched}</div><div class="rc-s">${byeLock} with the bye locked</div></div>
+              <div class="rc-tile rc-loss"><div class="rc-k">Eliminated</div><div class="rc-v">${out}</div><div class="rc-s">of ${entries.length} leagues</div></div>
               <div class="rc-tile"><div class="rc-k">Projected playoffs</div><div class="rc-v">${r1(expPlayoffs).toFixed(1)}</div><div class="rc-s">teams, on average</div></div>
               <div class="rc-tile"><div class="rc-k">Projected byes</div><div class="rc-v">${r1(expByes).toFixed(1)}</div><div class="rc-s">teams, on average</div></div>
             </div>
             <div class="pp-scen-label">Every team by record</div>${chart}
             <div class="pp-scen-label">How this week moved your odds</div>
-            ${movers.length ? `<ul class="rc-list">${movers.filter(m => m.g.contending).map(mv).join('')}</ul>`
+            ${movers.length ? `<ul class="rc-list rc-llist">${movers.filter(m => m.g.contending).map(mv).join('')}</ul>`
               : `<p class="pp-note">Starts showing next week: the Desk now records your odds going into each week, so it can say what each result did to them.</p>`}
-            ${watch.length ? `<div class="pp-scen-label">Clinch watch, this week</div><ul class="rc-list">${watch.join('')}</ul>` : ''}
+            ${watch.length ? `<div class="pp-scen-label">Clinch watch, this week</div><ul class="rc-list rc-llist">${watch.join('')}</ul>` : ''}
             <div class="rc-grid">
-              <div><div class="pp-scen-label">Luck, by league</div>${seasonRows.length ? `<ul class="rc-list">${seasonRows.map(x => `<li><b>${esc(x.e.league.name)}</b> ${rec(x.w, x.l, x.t)} <span class="cc-dim">· all-play says ${x.exp.toFixed(1)} wins</span> <b class="${x.luck >= 0.5 ? 'cc-good' : x.luck <= -0.5 ? 'cc-bad' : ''}">${x.luck >= 0 ? '+' : '&minus;'}${Math.abs(x.luck).toFixed(1)}</b></li>`).join('')}</ul><p class="pp-note">Plus means more wins than your scoring earned (lucky); minus means fewer.</p>` : '<p class="cc-dim">—</p>'}</div>
-              <div><div class="pp-scen-label">Schedule left, hardest first</div>${sos.length ? `<ul class="rc-list">${sos.map(x => `<li><b>${esc(x.e.league.name)}</b> <span class="cc-dim">· ${x.games} game${x.games === 1 ? '' : 's'}</span> ${x.diff >= 0 ? '+' : '&minus;'}${Math.abs(x.diff).toFixed(1)} pts/wk <span class="cc-dim">· ${ordinal(x.rank)} hardest of ${x.of}</span></li>`).join('')}</ul><p class="pp-note">How much stronger (+) or weaker your remaining opponents are than the league's average team.</p>` : '<p class="cc-dim">Waiting on the odds.</p>'}</div>
+              <div><div class="pp-scen-label">Luck, by league</div>${seasonRows.length ? `<ul class="rc-list rc-llist">${seasonRows.map(x => `<li>${lgAv(x.e)}<b>${esc(x.e.league.name)}</b> ${rec(x.w, x.l, x.t)} <span class="cc-dim">· all-play says ${x.exp.toFixed(1)} wins</span> <b class="${x.luck >= 0.5 ? 'cc-good' : x.luck <= -0.5 ? 'cc-bad' : ''}">${x.luck >= 0 ? '+' : '&minus;'}${Math.abs(x.luck).toFixed(1)}</b></li>`).join('')}</ul><p class="pp-note">Plus means more wins than your scoring earned (lucky); minus means fewer.</p>` : '<p class="cc-dim">—</p>'}</div>
+              <div><div class="pp-scen-label">Schedule left, hardest first</div>${sos.length ? `<ul class="rc-list rc-llist">${sos.map(x => `<li>${lgAv(x.e)}<b>${esc(x.e.league.name)}</b> <span class="cc-dim">· ${x.games} game${x.games === 1 ? '' : 's'}</span> ${x.diff >= 0 ? '+' : '&minus;'}${Math.abs(x.diff).toFixed(1)} pts/wk <span class="cc-dim">· ${ordinal(x.rank)} hardest of ${x.of}</span></li>`).join('')}</ul><p class="pp-note">How much stronger (+) or weaker your remaining opponents are than the league's average team.</p>` : '<p class="cc-dim">Waiting on the odds.</p>'}</div>
             </div>
             <div class="rc-grid">
               <div><div class="pp-scen-label">Season MVPs (for you)</div>${list(seasonTop(mvp).map(o => Object.assign({}, o, { leagues: [...o.leagues] })), 'pts')}</div>
@@ -42326,7 +42390,7 @@
             </div>
             ${money.length ? `<div class="pp-scen-label">Money</div><p class="rc-line">$${aliveSum.toLocaleString()} of buy-ins in ${alive.length} league${alive.length === 1 ? '' : 's'} still alive. Weighted by your title odds, that is $${Math.round(titleEq).toLocaleString()} worth of championships.</p>` : ''}
             <div class="rc-grid">
-              <div><div class="pp-scen-label">Biggest games next week</div>${nxt.length ? `<ul class="rc-list">${nxt.map(x => `<li><b>${esc(x.e.league.name)}</b> vs ${esc(userOf(x.e, x.s.opp))} <span class="cc-dim">— playoffs ${pct(x.s.playoff[0])} with a win, ${pct(x.s.playoff[1])} with a loss${x.s.bye ? `; bye ${pct(x.s.bye[0])} / ${pct(x.s.bye[1])}` : ''}</span></li>`).join('')}</ul>` : '<p class="cc-dim">Nothing much riding on next week, or the odds are still simulating.</p>'}</div>
+              <div><div class="pp-scen-label">Biggest games next week</div>${nxt.length ? `<ul class="rc-list rc-llist">${nxt.map(x => `<li>${lgAv(x.e)}<b>${esc(x.e.league.name)}</b> vs ${esc(userOf(x.e, x.s.opp))} <span class="cc-dim">— playoffs ${pct(x.s.playoff[0])} with a win, ${pct(x.s.playoff[1])} with a loss${x.s.bye ? `; bye ${pct(x.s.bye[0])} / ${pct(x.s.bye[1])}` : ''}</span></li>`).join('')}</ul>` : '<p class="cc-dim">Nothing much riding on next week, or the odds are still simulating.</p>'}</div>
               <div><div class="pp-scen-label">Trade deadlines coming up</div>${dls.length ? `<ul class="rc-list">${dls.join('')}</ul>` : '<p class="cc-dim">None in the next two weeks.</p>'}</div>
             </div>
           </div>
@@ -42394,11 +42458,17 @@
       if (!sum || !sum.A || !sum.A.n) return;
       const pop = document.createElement('div');
       pop.id = 'rcPop'; pop.className = 'rc-pop';
+      const good = sum.C.w > sum.C.l, bad = sum.C.w < sum.C.l;
       pop.innerHTML = `<div class="rc-pop-card" role="dialog" aria-label="Weekly recap">
-        <div class="rc-k">Week ${sum.week} recap</div>
-        <div class="rc-pop-big">${sum.C.w}-${sum.C.l}${sum.C.t ? '-' + sum.C.t : ''} <span>in your contending leagues</span></div>
-        <p>${sum.potw ? `Player of the week: <b>${esc(sum.potw.name)}</b>, ${sum.potw.pts.toFixed(1)} pts. ` : ''}All-play ${sum.C.aw}-${sum.C.al}.${sum.close ? ` ${sum.close} game${sum.close === 1 ? '' : 's'} decided by under 5.` : ''}</p>
-        <div class="rc-pop-btns"><button type="button" class="tb-btn" data-rc="open">See the recap</button><button type="button" class="rc-toggle" data-rc="close">Dismiss</button></div></div>`;
+        <div class="rc-pop-head ${good ? 'is-good' : bad ? 'is-bad' : ''}">
+          <div class="rc-pop-k">Week ${sum.week} recap</div>
+          <div class="rc-pop-big">${sum.C.w}-${sum.C.l}${sum.C.t ? '-' + sum.C.t : ''}</div>
+          <div class="rc-pop-sub">${good ? 'A winning week' : bad ? 'A rough week' : 'An even week'} in your contending leagues</div>
+        </div>
+        <div class="rc-pop-body">
+        ${sum.potw ? `<div class="rc-pop-star">${hs(sum.potw.id, 'rc-hs-xl')}<div><div class="rc-k">Player of the week</div><b>${esc(sum.potw.name)}</b><span>${sum.potw.pts.toFixed(1)} pts${sum.potw.leagues > 1 ? ' across ' + sum.potw.leagues + ' leagues' : ''}</span></div></div>` : ''}
+        <div class="rc-pop-stats"><div><b>${sum.C.aw}-${sum.C.al}</b><span>all-play</span></div><div><b>${sum.lucky}</b><span>lucky wins</span></div><div><b>${sum.close}</b><span>games within 5</span></div></div>
+        <div class="rc-pop-btns"><button type="button" class="tb-btn" data-rc="open">See the recap</button><button type="button" class="rc-toggle" data-rc="close">Dismiss</button></div></div></div>`;
       document.body.appendChild(pop);
       pop.addEventListener('click', (ev) => {
         const b = ev.target.closest('[data-rc]');
