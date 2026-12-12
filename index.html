@@ -3209,6 +3209,17 @@
   .settings-label { font-size: 14px; font-weight: 700; color: var(--ink); }
   .settings-sub { font-size: 12px; color: var(--muted); margin-top: 4px; max-width: 520px; }
   .settings-panel + .settings-panel { margin-top: 16px; }
+  #aiConnectPanel { padding-bottom: 16px; }
+  .ai-url-row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+  .ai-url-row code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 9px 12px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); font-size: 13px; }
+  .ai-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 14px; }
+  .ai-step { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+  .ai-step-h { font-weight: 700; margin-bottom: 4px; }
+  .ai-step ol { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--text-dim, inherit); }
+  .ai-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+  .ai-foot .settings-sub { flex-basis: 100%; margin: 0; }
+  .ai-url-row button, .ai-foot button { flex-shrink: 0; height: 36px; padding: 0 16px; border-radius: 6px; font: inherit; font-weight: 700; font-size: 13px; cursor: pointer; border: 1px solid var(--ink); background: transparent; color: var(--ink); }
+  .ai-url-row button, .ai-foot #aiDownloadSkill { background: var(--ink); color: #fff; }
   .settings-panel > .settings-label { padding-top: 18px; }
   .settings-panel > .rg-leagues-chips { padding-bottom: 18px; }
   #rbMoneyList { padding-bottom: 18px; }
@@ -13458,6 +13469,45 @@
       <div class="settings-account-foot">
         <span class="chip" id="leagueCountChip">18 Leagues</span>
         <span class="sync-status"><span class="sync-dot" id="syncDot"></span><span id="syncStatusText">Sample data &mdash; not connected</span></span>
+      </div>
+    </div>
+
+    <div class="settings-panel" id="aiConnectPanel">
+      <div class="settings-label">Connect your AI</div>
+      <div class="settings-sub">Ask your own AI about your leagues -- playoff odds, who to root for, which games matter -- without opening the site. It runs on your AI account, not ours, and only reads public Sleeper data; nothing in Sleeper is ever changed.</div>
+      <div class="ai-url-row">
+        <code id="aiConnectUrl"></code>
+        <button type="button" id="aiCopyUrl">Copy</button>
+      </div>
+      <div class="ai-steps">
+        <div class="ai-step">
+          <div class="ai-step-h">Claude</div>
+          <ol>
+            <li>claude.ai &rarr; your name (bottom left) &rarr; <b>Settings</b> &rarr; <b>Connectors</b>.</li>
+            <li><b>Add custom connector</b>. Name it <i>The Desk</i>, paste the address above, leave the rest blank.</li>
+            <li>In a new chat, turn on The Desk from the tools button by the message box.</li>
+          </ol>
+        </div>
+        <div class="ai-step">
+          <div class="ai-step-h">ChatGPT</div>
+          <ol>
+            <li><b>Settings</b> &rarr; <b>Apps &amp; Connectors</b> &rarr; <b>Advanced</b>: turn on developer mode.</li>
+            <li><b>Create</b> a connector with the address above, no authentication.</li>
+            <li>Pick it from the tools menu in a chat.</li>
+          </ol>
+        </div>
+        <div class="ai-step">
+          <div class="ai-step-h">Anything else</div>
+          <ol>
+            <li>Any app that takes a remote MCP server (Streamable HTTP) works with the same address.</li>
+            <li>Custom connectors may need a paid plan, depending on the app.</li>
+          </ol>
+        </div>
+      </div>
+      <div class="ai-foot">
+        <button type="button" id="aiDownloadSkill">Download instructions for your AI</button>
+        <button type="button" id="aiCopyPrompt">Copy a first question</button>
+        <span class="settings-sub" id="aiConnectNote">Give the instructions file to your AI (Claude: add it as a skill or drop it in a project) so it knows how to use The Desk well.</span>
       </div>
     </div>
 
@@ -42547,6 +42597,76 @@
     document.addEventListener('desk:view', (e) => { if (e.detail === 'records') render(); });
   })();
 
+
+  // ---- Connect your AI (Settings) ----------------------------------------
+  // The MCP endpoint lives on this same site at /api/mcp. The instructions
+  // file is built here so it carries the user's own Sleeper username.
+  (function initAiConnect() {
+    const urlEl = document.getElementById('aiConnectUrl');
+    if (!urlEl) return;
+    const host = /^(localhost|127\.|0\.0\.0\.0)/.test(location.hostname) ? 'https://dynasty-tool-phi.vercel.app' : location.origin;
+    const url = host + '/api/mcp';
+    urlEl.textContent = url;
+    const username = () => {
+      const chip = document.getElementById('sleeperUserChip');
+      let u = null;
+      try { u = (JSON.parse(localStorage.getItem('dynastyToolSleeperUser') || 'null') || {}).username; } catch (e) {}
+      // Only a real saved account; the chip shows placeholder text when
+      // nobody is connected.
+      return u || (chip && !/enter|sample/i.test(chip.textContent) && localStorage.getItem('dynastyToolSleeperUser') ? chip.textContent.trim() : '') || '';
+    };
+    const flash = (btn, text) => { const old = btn.textContent; btn.textContent = text; setTimeout(() => { btn.textContent = old; }, 1400); };
+    const copy = async (text, btn) => {
+      try { await navigator.clipboard.writeText(text); flash(btn, 'Copied'); }
+      catch (e) { window.prompt('Copy this:', text); }
+    };
+    document.getElementById('aiCopyUrl').addEventListener('click', (e) => copy(url, e.currentTarget));
+    document.getElementById('aiCopyPrompt').addEventListener('click', (e) => {
+      const u = username();
+      copy(`My Sleeper username is ${u || '(your username)'}. Using The Desk, what are my playoff odds in every league, and which of my games this week matters most?`, e.currentTarget);
+    });
+    document.getElementById('aiDownloadSkill').addEventListener('click', () => {
+      const u = username();
+      const md = `---
+name: the-desk
+description: Answer questions about the user's Sleeper fantasy football leagues -- playoff, bye and title odds, this week's scenarios, who to root for, which games matter -- using The Desk's MCP connector. Use whenever the user asks about their fantasy leagues, matchups or playoff chances.
+---
+
+# The Desk
+
+The Desk is a fantasy football site for Sleeper leagues. Its connector
+(${url}) runs a 10,000-season simulation of each league that accounts for
+injuries, the remaining schedule and each team's scoring history.
+
+${u ? `The user's Sleeper username is **${u}**. Use it for every tool; don't ask for it.` : `Every tool needs the user's Sleeper username. Ask for it once, then reuse it.`}
+
+## Tools
+
+| Tool | Use it for |
+|---|---|
+| list_leagues | The user's leagues, teams and records. Call first if you don't know league names. |
+| playoff_odds | Playoff / bye / #1 seed / final / title odds and projected wins. Pass a league for every team in it; leave it out for the user's odds in each league. |
+| this_week | One league's week: opponent, win chance, playoff and bye odds with a win vs a loss, and every other game ranked by how much it moves the user's odds (root_for says which side). |
+| biggest_games | Which of the user's games this week swing their playoff odds most, across all leagues. |
+
+League arguments take the league's name or part of it.
+
+## How to answer
+
+- Lead with the answer, then the numbers. "You're 64% to make it; a win puts you at 81%, a loss 42%."
+- Percentages come back already as percent (64.2 means 64.2%). Round to whole numbers when talking.
+- For "who do I root for", give the two or three games with the biggest swing and skip games that move the odds under 1%.
+- A playoff chance of 100 or 0 means clinched or eliminated in every simulated season; say so plainly.
+- Odds for this week use Sleeper's projections, so they can differ slightly from the website, which uses Vegas lines.
+- Everything is read-only. Never suggest the connector can set lineups, make trades or change anything in Sleeper.
+`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
+      a.download = 'the-desk-SKILL.md';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    });
+  })();
 </script>
 
 <!-- Blue Gray Storm is the only palette in use. The others (Royal Mist included) stay defined in the
