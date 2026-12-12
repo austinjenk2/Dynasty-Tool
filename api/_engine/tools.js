@@ -167,3 +167,220 @@ export const TOOLS = {
     },
   },
 };
+
+// ---- Trades -------------------------------------------------------------
+// Values, pick values, lineups and ideas all come from the page's own code
+// (sim.generated.js), so a trade reads the same here as in the Trade
+// Builder: Pure Potential player values, simulated pick values, and the
+// season simulation re-run with the rosters swapped.
+
+const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][((n % 100) - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+const norm = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim()
+  .replace(/ (jr|sr|ii|iii|iv|v)$/, '');
+const pName = (p) => (p && (p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' '))) || '?';
+
+function findTeam(entry, q) {
+  if (q == null || q === '') return null;
+  const s = norm(q);
+  const rows = entry.allRosters.map(r => ({ r, team: norm(teamName(entry, r.roster_id)), mgr: norm(manager(entry, r.roster_id)) }));
+  const hit = rows.find(x => String(x.r.roster_id) === String(q)) || rows.find(x => x.team === s || x.mgr === s)
+    || rows.find(x => x.team.includes(s) || x.mgr.includes(s));
+  if (!hit) throw new Error(`No team matching "${q}" in ${entry.league.name}. Teams: ${entry.allRosters.map(r => teamName(entry, r.roster_id)).join('; ')}`);
+  return hit.r;
+}
+// A player by name on one roster (or any roster when none is given).
+function findPlayer(entry, dict, q, roster) {
+  const s = norm(q);
+  const pool = roster ? [roster] : entry.allRosters;
+  const cands = [];
+  pool.forEach(r => (r.players || []).forEach(id => {
+    const n = norm(pName(dict[id]));
+    if (n === s) cands.push({ id, r, exact: true });
+    else if (n.includes(s) || (s.split(' ').length === 1 && n.split(' ').includes(s))) cands.push({ id, r, exact: false });
+  }));
+  const exact = cands.filter(c => c.exact);
+  const list = exact.length ? exact : cands;
+  if (!list.length) throw new Error(`No player matching "${q}"${roster ? ' on ' + teamName(entry, roster.roster_id) : ' in ' + entry.league.name}.`);
+  if (list.length > 1) throw new Error(`"${q}" matches ${list.map(c => pName(dict[c.id]) + ' (' + teamName(entry, c.r.roster_id) + ')').join(', ')}. Be more specific.`);
+  return list[0];
+}
+// "2027 1st", "2027 2nd (Team X)", "2028 round 1 from Team X".
+function findPick(desk, entry, rosterId, q) {
+  const s = String(q).toLowerCase();
+  const season = Number((s.match(/20\d\d/) || [])[0]);
+  const round = Number((s.match(/\b(\d)(?:st|nd|rd|th)\b/) || s.match(/round\s*(\d)/) || [])[1]);
+  const owned = desk.engine.ppPicksOwnedBy(entry, rosterId);
+  const label = (pk) => `${pk.season} ${ORD(pk.round)} (${pk.fromRosterId === rosterId ? 'own' : teamName(entry, pk.fromRosterId)})`;
+  let list = owned.filter(pk => (!season || pk.season === season) && (!round || pk.round === round));
+  const from = s.replace(/20\d\d|\b\d(st|nd|rd|th)\b|round\s*\d|from|pick|\(|\)/g, ' ').trim();
+  if (from && list.length > 1) {
+    const f = norm(from);
+    const narrowed = list.filter(pk => norm(teamName(entry, pk.fromRosterId)).includes(f) || norm(manager(entry, pk.fromRosterId)).includes(f)
+      || ((f === 'own' || f === 'my own' || f === 'their own') && pk.fromRosterId === rosterId));
+    if (narrowed.length) list = narrowed;
+  }
+  if (!season || !round || !list.length) throw new Error(`No pick matching "${q}" owned by ${teamName(entry, rosterId)}. They own: ${owned.map(label).join(', ') || 'none'}.`);
+  if (list.length > 1) list.sort((a, b) => (a.fromRosterId === rosterId ? -1 : 0) - (b.fromRosterId === rosterId ? -1 : 0));
+  return { pick: list[0], label: label(list[0]) };
+}
+
+// Points per game for the rest of the season, scored the league's way --
+// the Trade Ideas engine's own measure.
+async function ppgMaker(desk, entry) {
+  const make = await desk.engine.initTradeIdeas.ppgFor(entry.league.season);
+  return make(entry.league);
+}
+function bestLineup(desk, entry, dict, ppg, ids) {
+  const eligible = desk.engine.SB_SLOT_ELIGIBLE;
+  const slots = (entry.league.roster_positions || []).filter(p => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
+  const used = new Set(); let total = 0;
+  slots.slice().sort((a, b) => (eligible[a] || []).length - (eligible[b] || []).length).forEach(slot => {
+    const ok = eligible[slot]; if (!ok) return;
+    let best = null, bv = -1;
+    ids.forEach(id => { if (used.has(id)) return; const p = dict[id]; if (!p || !ok.includes(p.position)) return; const v = ppg(id); if (v > bv) { bv = v; best = id; } });
+    if (best) { used.add(best); total += Math.max(0, bv); }
+  });
+  return { total, ids: used };
+}
+
+function simRow(o, id) {
+  if (!o) return null;
+  const g = o.regularGames || o.regularWeeks || 0, w = o.projWins ? o.projWins[id] : null;
+  return {
+    playoffs_pct: pct(o.playoffProb[id]), bye_pct: o.byeSlots ? pct(o.byeProb[id]) : null,
+    top_seed_pct: o.seedProb && o.seedProb[id] ? pct(o.seedProb[id][0]) : null,
+    final_pct: pct(o.finalProb && o.finalProb[id]), title_pct: pct(o.titleProb && o.titleProb[id]),
+    projected_record: w == null ? null : `${Math.round(w)}-${Math.max(0, Math.round(g - w))}`,
+    pts_per_week: o.model && o.model[id] && o.model[id].mean != null ? Math.round(o.model[id].mean * 10) / 10 : null,
+  };
+}
+const diffRow = (a, b) => {
+  const out = {};
+  Object.keys(b || {}).forEach(k => { out[k] = { before: a ? a[k] : null, after: b[k] }; });
+  return out;
+};
+
+Object.assign(TOOLS, {
+  roster: {
+    description: "One team's roster in a league: every player with position, age, dynasty value, rest-of-season points per game and whether he starts, plus the draft picks it owns with their simulated values. Defaults to the user's team; pass team (name or manager) for another.",
+    input: { username: 'string', league: 'string', team: 'string?' },
+    async run(desk, { username, league, team }) {
+      const { entries } = await desk.leagues(username);
+      const e = needLeague(entries, league), dict = await desk.players();
+      await desk.odds(e);
+      const r = team ? findTeam(e, team) : e.roster;
+      const ppg = await ppgMaker(desk, e);
+      const ids = desk.engine.sbStartablePlayers(r);
+      const line = bestLineup(desk, e, dict, ppg, ids);
+      const players = (r.players || []).map(id => {
+        const p = dict[id] || {};
+        return { name: pName(p), position: p.position || null, nfl_team: p.team || null, age: p.age || null,
+          value: Math.round((desk.engine.ppValueForPlayerId(id, dict) || 0) * 100) / 100,
+          ppg: Math.round(ppg(id) * 10) / 10, starter: line.ids.has(id),
+          status: (r.reserve || []).includes(id) ? 'IR' : (r.taxi || []).includes(id) ? 'taxi' : (p.injury_status || null) };
+      }).sort((a, b) => b.value - a.value);
+      const picks = desk.engine.ppPicksOwnedBy(e, r.roster_id).map(pk => ({
+        pick: `${pk.season} ${ORD(pk.round)} (${pk.fromRosterId === r.roster_id ? 'own' : teamName(e, pk.fromRosterId)})`,
+        value: Math.round(desk.engine.ppPickValueFuture(e, pk) * 100) / 100,
+      })).sort((a, b) => b.value - a.value);
+      return { league: e.league.name, team: teamName(e, r.roster_id), manager: manager(e, r.roster_id),
+        best_lineup_pts_per_week: Math.round(line.total * 10) / 10, players, picks,
+        note: 'value is The Desk dynasty value, the same scale as the site (elite players run about 2.5-3, a mid 1st about 1). ppg is projected points per game for the rest of this season in this league\'s scoring.' };
+    },
+  },
+  evaluate_trade: {
+    description: "Evaluate a trade in one league: dynasty value each side, starting-lineup points per week each side, and both teams' playoff, bye, #1 seed, final and title odds before and after (the season re-simulated with the rosters swapped). give/get are comma-separated player names; picks like '2027 1st' or '2027 2nd (Team X)'. The partner is found from the players you get, or pass partner.",
+    input: { username: 'string', league: 'string', give: 'string?', get: 'string?', give_picks: 'string?', get_picks: 'string?', partner: 'string?' },
+    async run(desk, a) {
+      const { entries } = await desk.leagues(a.username);
+      const e = needLeague(entries, a.league), dict = await desk.players();
+      const split = (t) => String(t || '').split(/[,;\n]| and /).map(x => x.trim()).filter(Boolean);
+      const me = e.roster;
+      const give = split(a.give).map(q => findPlayer(e, dict, q, me).id);
+      let partner = a.partner ? findTeam(e, a.partner) : null;
+      const get = split(a.get).map(q => {
+        const hit = findPlayer(e, dict, q, partner);
+        if (hit.r.roster_id === me.roster_id) throw new Error(`${pName(dict[hit.id])} is already on your team.`);
+        if (partner && hit.r.roster_id !== partner.roster_id) throw new Error(`${pName(dict[hit.id])} is on ${teamName(e, hit.r.roster_id)}, not ${teamName(e, partner.roster_id)}.`);
+        partner = hit.r; return hit.id;
+      });
+      if (!partner) throw new Error('Name a player you get, or pass partner.');
+      await desk.odds(e);
+      const givePicks = split(a.give_picks).map(q => findPick(desk, e, me.roster_id, q));
+      const getPicks = split(a.get_picks).map(q => findPick(desk, e, partner.roster_id, q));
+      if (!give.length && !get.length && !givePicks.length && !getPicks.length) throw new Error('Nothing in the trade.');
+
+      const val = (id) => desk.engine.ppValueForPlayerId(id, dict) || 0;
+      const pv = (x) => desk.engine.ppPickValueFuture(e, x.pick);
+      const sendV = give.reduce((t, id) => t + val(id), 0) + givePicks.reduce((t, x) => t + pv(x), 0);
+      const getV = get.reduce((t, id) => t + val(id), 0) + getPicks.reduce((t, x) => t + pv(x), 0);
+
+      const ppg = await ppgMaker(desk, e);
+      const moved = new Set(give.concat(get));
+      const strip = (l) => (l || []).filter(id => !moved.has(id));
+      const swap = (r, add) => Object.assign({}, r, { players: strip(r.players).concat(add), starters: strip(r.starters), reserve: strip(r.reserve), taxi: strip(r.taxi) });
+      const after = e.allRosters.map(r => r.roster_id === me.roster_id ? swap(r, get) : r.roster_id === partner.roster_id ? swap(r, give) : r);
+      const lineOf = (r) => bestLineup(desk, e, dict, ppg, desk.engine.sbStartablePlayers(r)).total;
+      const meAfter = after.find(r => r.roster_id === me.roster_id), themAfter = after.find(r => r.roster_id === partner.roster_id);
+      const myLine = [lineOf(me), lineOf(meAfter)], theirLine = [lineOf(partner), lineOf(themAfter)];
+
+      let before = null, afterSim = null;
+      if (give.length || get.length) {
+        before = (await desk.odds(e)).current;
+        afterSim = await desk.simulateWith(e, after);
+      }
+      const others = before && afterSim ? e.allRosters.filter(r => r.roster_id !== me.roster_id && r.roster_id !== partner.roster_id)
+        .map(r => ({ team: teamName(e, r.roster_id), playoffs_before_pct: pct(before.playoffProb[r.roster_id]), playoffs_after_pct: pct(afterSim.playoffProb[r.roster_id]),
+          d: (afterSim.playoffProb[r.roster_id] || 0) - (before.playoffProb[r.roster_id] || 0) }))
+        .filter(x => Math.abs(x.d) >= 0.01).sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).map(({ d, ...x }) => x) : [];
+      const r1 = (x) => Math.round(x * 100) / 100;
+      return {
+        league: e.league.name,
+        you_give: give.map(id => ({ name: pName(dict[id]), value: r1(val(id)) })).concat(givePicks.map(x => ({ pick: x.label, value: r1(pv(x)) }))),
+        you_get: get.map(id => ({ name: pName(dict[id]), value: r1(val(id)) })).concat(getPicks.map(x => ({ pick: x.label, value: r1(pv(x)) }))),
+        partner: teamName(e, partner.roster_id), partner_manager: manager(e, partner.roster_id),
+        value: { you_send: r1(sendV), you_get: r1(getV), net_for_you: r1(getV - sendV) },
+        lineup_pts_per_week: { you: { before: Math.round(myLine[0] * 10) / 10, after: Math.round(myLine[1] * 10) / 10 },
+          them: { before: Math.round(theirLine[0] * 10) / 10, after: Math.round(theirLine[1] * 10) / 10 } },
+        odds: before && afterSim ? { you: diffRow(simRow(before, me.roster_id), simRow(afterSim, me.roster_id)),
+          them: diffRow(simRow(before, partner.roster_id), simRow(afterSim, partner.roster_id)) } : { note: 'Picks only: no change to this season.' },
+        also_moves: others,
+        note: 'Value is The Desk dynasty value (elite players about 2.5-3, a mid 1st about 1); a net within about ±0.1-0.3 reads as fair, depending on size. Odds: 10,000 simulated seasons, before and after on the same random draws.',
+      };
+    },
+  },
+  trade_ideas: {
+    description: "Realistic trade ideas from The Desk's trade engine for one league: what to offer and to whom, with dynasty value, lineup change, and how likely the other team is to accept (a team in the playoff hunt won't give up much of its starting lineup, less as the season goes on). Optional partner (one team) or target (one player you want).",
+    input: { username: 'string', league: 'string', partner: 'string?', target: 'string?' },
+    async run(desk, a) {
+      const { entries } = await desk.leagues(a.username);
+      const e = needLeague(entries, a.league), dict = await desk.players();
+      await Promise.all(entries.map(x => desk.odds(x).catch(() => null)));
+      const ppg = await ppgMaker(desk, e);
+      const opts = {};
+      if (a.partner) opts.partnerId = findTeam(e, a.partner).roster_id;
+      if (a.target) {
+        const hit = findPlayer(e, dict, a.target, opts.partnerId != null ? e.allRosters.find(r => r.roster_id === opts.partnerId) : null);
+        if (hit.r.roster_id === e.roster.roster_id) throw new Error(`${pName(dict[hit.id])} is already yours.`);
+        opts.targetId = hit.id;
+      }
+      const res = desk.engine.initTradeIdeas.buildIdeas(e, dict, ppg, new Set(), opts);
+      const side = (arr) => arr.map(x => x.kind === 'pick' ? { pick: res.name(x), value: Math.round(x.value * 100) / 100 } : { name: res.name(x), value: Math.round(x.value * 100) / 100 });
+      const strip = (t) => String(t).replace(/<[^>]+>/g, '').replace(/&minus;/g, '−').replace(/&amp;/g, '&');
+      return {
+        league: e.league.name,
+        your_plan_here: res.mode === 'rebuild' ? 'rebuilding (selling veterans for youth and picks)' : 'contending (buying lineup points)',
+        ideas: res.ideas.map(i => ({
+          with: teamName(e, i.partner.roster_id), manager: manager(e, i.partner.roster_id),
+          you_give: side(i.give), you_get: side(i.get),
+          value_net_for_you: Math.round(i.net * 100) / 100,
+          your_lineup_change_pts_per_week: i.myGain ? Math.round(i.myGain * 10) / 10 : 0,
+          likelihood: i.likelihood || 'possible',
+          why: i.why.map(strip),
+        })),
+        note: res.ideas.length ? 'Run evaluate_trade on any idea to see what it does to both teams\' odds.' : 'No offer lands inside the value window right now.',
+      };
+    },
+  },
+});
+

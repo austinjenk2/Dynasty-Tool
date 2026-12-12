@@ -33,7 +33,9 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
     __ppLiveWeekFinal: {},
     __sleeperLiveWeek: 0,
     __sleeperPlayerDict: null,
+    __sleeperSeasonProjCache: {},
     sleeperLeagueData: {},
+    ppDataBucket: () => Math.floor(Date.now() / (30 * 60 * 1000)),
   };
   const engine = createSimEngine({
     window,
@@ -47,6 +49,7 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
     return projCache[k] || (projCache[k] = engine.fetchWeekProjections(season, week, false));
   };
   window.sbTeamOptimalProjection = (ids, league, projMap) => engine.sbOptimalLineupTotal(ids, league, projMap);
+  window.sleeperGetSeasonProjections = (season) => engine.getSeasonProjections(season);
 
   let statePromise = null, dictPromise = null;
   const state = () => statePromise || (statePromise = window.sleeperFetch('/state/nfl'));
@@ -55,7 +58,19 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
 
   // A user's leagues for the current season, each as the "entry" shape the
   // page uses: { league, roster, allRosters, users, week }.
-  async function leagues(username) {
+  const leaguesCache = new Map();
+  function leagues(username) {
+    const k = String(username).toLowerCase();
+    if (!leaguesCache.has(k)) leaguesCache.set(k, loadLeagues(username).catch(err => { leaguesCache.delete(k); throw err; }));
+    return leaguesCache.get(k);
+  }
+  // A season simulation on rosters as given -- for "what if" questions.
+  // Same seed as the real one, so the difference is the change alone.
+  async function simulateWith(entry, allRosters) {
+    const dict = await players();
+    return engine.ppSimulateSeason(Object.assign({}, entry, { allRosters }), dict);
+  }
+  async function loadLeagues(username) {
     const st = await state();
     const season = st.league_season || st.season;
     const week = Number(st.display_week || st.week) || 0;
@@ -64,13 +79,14 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
     if (!user || !user.user_id) throw new Error('No Sleeper user named ' + username);
     const list = await window.sleeperFetch(`/user/${user.user_id}/leagues/nfl/${season}`);
     const entries = await Promise.all((list || []).map(async (league) => {
-      const [allRosters, users] = await Promise.all([
+      const [allRosters, users, tradedPicks] = await Promise.all([
         window.sleeperFetch(`/league/${league.league_id}/rosters`),
         window.sleeperFetch(`/league/${league.league_id}/users`),
+        window.sleeperFetch(`/league/${league.league_id}/traded_picks`).catch(() => []),
       ]);
       const roster = (allRosters || []).find(r => r.owner_id === user.user_id
         || (Array.isArray(r.co_owners) && r.co_owners.includes(user.user_id)));
-      const entry = { league, roster: roster || null, allRosters: allRosters || [], users: users || [], week };
+      const entry = { league, roster: roster || null, allRosters: allRosters || [], users: users || [], tradedPicks: tradedPicks || [], week };
       window.sleeperLeagueData[league.league_id] = entry;
       return entry;
     }));
@@ -90,12 +106,18 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
   async function runOdds(entry) {
     const dict = await players();
     const current = await engine.ppSimulateSeason(entry, dict);
-    window.__ppPickModel[entry.league.league_id] = { current, future: null };
+    // Later drafts' forecasts too, as the page builds them: pick values
+    // come from these.
+    const future = {};
+    for (let k = 1; k <= engine.PP_FORECAST_YEARS_OUT; k++) {
+      try { future[k] = engine.ppSimulateFutureYear(entry, dict, k); } catch (e) { future[k] = null; }
+    }
+    window.__ppPickModel[entry.league.league_id] = { current, future };
     if (!current) return null;
     const teams = {};
     entry.allRosters.forEach(r => { teams[r.roster_id] = engine.ppTeamOdds(entry, r.roster_id); });
     return { current, teams };
   }
 
-  return { leagues, odds, players, state, engine, window };
+  return { leagues, odds, simulateWith, players, state, engine, window };
 }

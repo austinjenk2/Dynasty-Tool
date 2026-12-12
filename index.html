@@ -13474,7 +13474,7 @@
 
     <div class="settings-panel" id="aiConnectPanel">
       <div class="settings-label">Connect your AI</div>
-      <div class="settings-sub">Ask your own AI about your leagues -- playoff odds, who to root for, which games matter -- without opening the site. It runs on your AI account, not ours, and only reads public Sleeper data; nothing in Sleeper is ever changed.</div>
+      <div class="settings-sub">Ask your own AI about your leagues -- playoff odds, who to root for, which games matter, trade ideas and what a trade does to your odds -- without opening the site. It runs on your AI account, not ours, and only reads public Sleeper data; nothing in Sleeper is ever changed.</div>
       <div class="ai-url-row">
         <code id="aiConnectUrl"></code>
         <button type="button" id="aiCopyUrl">Copy</button>
@@ -42629,7 +42629,7 @@
       const u = username();
       const md = `---
 name: the-desk
-description: Answer questions about the user's Sleeper fantasy football leagues -- playoff, bye and title odds, this week's scenarios, who to root for, which games matter -- using The Desk's MCP connector. Use whenever the user asks about their fantasy leagues, matchups or playoff chances.
+description: Answer questions about the user's Sleeper fantasy football leagues -- playoff, bye and title odds, this week's scenarios, who to root for, which games matter, trade ideas and trade evaluations -- using The Desk's MCP connector. Use whenever the user asks about their fantasy leagues, matchups or playoff chances.
 ---
 
 # The Desk
@@ -42648,6 +42648,9 @@ ${u ? `The user's Sleeper username is **${u}**. Use it for every tool; don't ask
 | playoff_odds | Playoff / bye / #1 seed / final / title odds and projected wins. Pass a league for every team in it; leave it out for the user's odds in each league. |
 | this_week | One league's week: opponent, win chance, playoff and bye odds with a win vs a loss, and every other game ranked by how much it moves the user's odds (root_for says which side). |
 | biggest_games | Which of the user's games this week swing their playoff odds most, across all leagues. |
+| roster | A team's players (value, rest-of-season points per game, starter or not) and draft picks with their values. Defaults to the user's team. |
+| trade_ideas | Realistic offers in one league, with how likely the other side is to say yes. Optional partner or target player. |
+| evaluate_trade | Value each side, lineup points each side, and both teams' playoff/bye/title odds before and after. Players by name; picks like "2027 1st (Team X)". |
 
 League arguments take the league's name or part of it.
 
@@ -42658,6 +42661,7 @@ League arguments take the league's name or part of it.
 - For "who do I root for", give the two or three games with the biggest swing and skip games that move the odds under 1%.
 - A playoff chance of 100 or 0 means clinched or eliminated in every simulated season; say so plainly.
 - Odds for this week use Sleeper's projections, so they can differ slightly from the website, which uses Vegas lines.
+- Trades: values are The Desk's dynasty values (elite players about 2.5-3, a mid 1st about 1). Before recommending an offer, run evaluate_trade on it and give the user the odds change for both teams. Respect likelihood -- don't push "long shot" offers unless the user asked for that player.
 - Everything is read-only. Never suggest the connector can set lineups, make trades or change anything in Sleeper.
 `;
       const a = document.createElement('a');
