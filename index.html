@@ -34468,21 +34468,21 @@
   }
   // Suggested from the season simulation when you have not set one.
   //   Juggernaut  playoffs 85%+ and a real title shot (20%+)
-  //   Contender   playoffs 60%+
-  //   Bubble      playoffs 15%+
-  //   Full Tank   out of it with a losing record under .300
-  //   Retool      out of it otherwise
+  //   Contender   playoffs 70%+
+  //   Bubble      playoffs 25%+
+  //   Full Tank   under 25%, playoffs 10% or less, bottom two in points for
+  //   Retool      under 25% otherwise: out of it, but not scoring like it
   function deskSuggestTier(entry) {
     if (!entry || !entry.roster) return null;
     const o = window.ppTeamOdds ? window.ppTeamOdds(entry, entry.roster.roster_id) : null;
-    const st = entry.roster.settings || {};
-    const g = (st.wins || 0) + (st.losses || 0) + (st.ties || 0);
-    const wp = g ? ((st.wins || 0) + (st.ties || 0) / 2) / g : null;
-    if (!o || o.playoff == null) return wp == null ? null : wp < 0.3 ? 'tank' : null;
+    if (!o || o.playoff == null) return null;
     if (o.playoff >= 0.85 && (o.title == null || o.title >= 0.2)) return 'juggernaut';
-    if (o.playoff >= 0.6) return 'contender';
-    if (o.playoff >= 0.15) return 'bubble';
-    return wp != null && wp < 0.3 ? 'tank' : 'retool';
+    if (o.playoff >= 0.7) return 'contender';
+    if (o.playoff >= 0.25) return 'bubble';
+    const pf = (r) => { const st = (r && r.settings) || {}; return (st.fpts || 0) + (st.fpts_decimal || 0) / 100; };
+    const mine = pf(entry.roster);
+    const below = (entry.allRosters || []).filter(r => r.roster_id !== entry.roster.roster_id && pf(r) < mine).length;
+    return o.playoff <= 0.1 && below < 2 ? 'tank' : 'retool';
   }
   function deskEntryByName(name) {
     return Object.values(window.sleeperLeagueData || {}).find(e => e && e.league && e.league.name === name) || null;
