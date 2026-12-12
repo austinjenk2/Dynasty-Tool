@@ -2144,7 +2144,7 @@
   .tb-bar i { flex: 1; height: 8px; background: var(--border-soft); border-radius: 4px; overflow: hidden; } .tb-bar em { display: block; height: 100%; background: var(--green); }
   .tb-bar-k { display: flex; justify-content: space-between; font-size: 11px; color: var(--faint); }
   .tb-open { display: block; text-align: center; margin-top: 8px; font-size: 12.5px; font-weight: 700; color: var(--navy); }
-  .tb-imp-row { display: grid; grid-template-columns: 70px 1fr 1fr; gap: 6px; font-size: 12.5px; padding: 3px 0; color: var(--muted); }
+  .tb-imp-row { display: grid; grid-template-columns: 82px 1fr 1fr; gap: 6px; font-size: 12.5px; padding: 3px 0; color: var(--muted); }
   .tb-imp-row.head { font-size: 11px; font-weight: 800; color: var(--faint); }
   .tb-imp-row b { color: var(--ink); }
   .tb-impact-body { font-size: 12.5px; color: var(--muted); }
@@ -38640,7 +38640,11 @@
       };
       const cell = (fn, x, y) => { const s = fn(a, x, y), t = fn(b, x, y); return `${s} &rarr; <b>${t}</b>`; };
       const head = `<div class="tb-imp-row head"><span></span><span>You</span><span>${esc(nameOf(e, them))}</span></div>`;
-      const rows = [['Playoffs', (r, id) => pct(r.playoffProb, id)], ['Bye', (r, id) => pct(r.byeProb, id)], ['Title', (r, id) => pct(r.titleProb, id)], ['Proj W/L', rec]]
+      const seed1 = (r, id) => r.seedProb && r.seedProb[id] ? Math.round(r.seedProb[id][0] * 100) + '%' : '—';
+      const likely = (r, id) => { const s = window.ppMedianSeed && r.seedProb ? window.ppMedianSeed(r.seedProb[id]) : null; return s ? '#' + s : '—'; };
+      const ppgOf = (r, id) => r.model && r.model[id] && r.model[id].mean != null ? r.model[id].mean.toFixed(1) : '—';
+      const rows = [['Playoffs', (r, id) => pct(r.playoffProb, id)], ['Bye', (r, id) => pct(r.byeProb, id)], ['#1 seed', seed1], ['Likely seed', likely],
+        ['Final', (r, id) => pct(r.finalProb, id)], ['Title', (r, id) => pct(r.titleProb, id)], ['Proj W/L', rec], ['Pts/wk', ppgOf]]
         .map(([k, fn]) => `<div class="tb-imp-row"><span>${k}</span><span>${cell(fn, me)}</span><span>${cell(fn, them)}</span></div>`).join('');
       // Everybody else whose playoff odds the trade moves by a point or more.
       const others = e.allRosters.filter(r => r.roster_id !== me && r.roster_id !== them)
@@ -40096,6 +40100,10 @@
         bye_pct: res.byeProb && res.byeProb[id] != null ? agentPct(res.byeProb[id]) : null,
         title_pct: res.titleProb && res.titleProb[id] != null ? agentPct(res.titleProb[id]) : null,
         proj_wins: res.projWins && res.projWins[id] != null ? Math.round(res.projWins[id] * 10) / 10 : null,
+        top_seed_pct: res.seedProb && res.seedProb[id] ? agentPct(res.seedProb[id][0]) : null,
+        likely_seed: res.seedProb && window.ppMedianSeed ? window.ppMedianSeed(res.seedProb[id]) : null,
+        final_pct: res.finalProb && res.finalProb[id] != null ? agentPct(res.finalProb[id]) : null,
+        pts_per_week: res.model && res.model[id] && res.model[id].mean != null ? Math.round(res.model[id].mean * 10) / 10 : null,
       };
     }
 
