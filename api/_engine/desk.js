@@ -79,7 +79,15 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
 
   // Runs the season simulation for one league and returns the page's own
   // ppTeamOdds for every team in it.
-  async function odds(entry) {
+  // Cached per league for this Desk's life, so a follow-up question
+  // doesn't run ten thousand seasons again.
+  const oddsCache = new Map();
+  function odds(entry) {
+    const k = entry.league.league_id + '|' + entry.week;
+    if (!oddsCache.has(k)) oddsCache.set(k, runOdds(entry).catch(err => { oddsCache.delete(k); throw err; }));
+    return oddsCache.get(k);
+  }
+  async function runOdds(entry) {
     const dict = await players();
     const current = await engine.ppSimulateSeason(entry, dict);
     window.__ppPickModel[entry.league.league_id] = { current, future: null };
