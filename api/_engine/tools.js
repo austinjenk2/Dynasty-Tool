@@ -69,18 +69,31 @@ function weekView(entry, o) {
       bye_if_loss_pct: cur.byeSlots ? pct(sideOdds(mineIdx, 1 - side, 'bye')) : null,
     };
   }
+  // Every other game, by how much it moves your playoff and bye odds
+  // (bye counted at half, the way the site's Scenarios tab weighs it).
+  // Games that move nothing are left out rather than listed at 0.
   const rooting = g0.games.map((g, i) => {
-    if (i === mineIdx || !g.playoffIfA || !g.playoffIfB) return null;
-    const ifA = g.playoffIfA[me], ifB = g.playoffIfB[me];
-    const root = ifA >= ifB ? g.a : g.b;
-    return {
+    if (i === mineIdx) return null;
+    // Playoffs from the simulation's per-game answer, which counts every
+    // season both ways (as played and flipped) -- less noise than
+    // splitting the seasons by result. The bye has no such answer, so it
+    // comes from the outcome combinations.
+    if (!g.playoffIfA || !g.playoffIfB) return null;
+    const pA = g.playoffIfA[me], pB = g.playoffIfB[me];
+    const bA = cur.byeSlots ? sideOdds(i, 0, 'bye') : null, bB = cur.byeSlots ? sideOdds(i, 1, 'bye') : null;
+    const score = (pA - pB) + (bA != null ? (bA - bB) / 2 : 0);
+    const aSide = score >= 0;
+    const row = {
       game: `${teamName(entry, g.a)} vs ${teamName(entry, g.b)}`,
-      root_for: teamName(entry, root),
-      your_playoffs_if_they_win_pct: pct(Math.max(ifA, ifB)),
-      your_playoffs_if_they_lose_pct: pct(Math.min(ifA, ifB)),
-      swing_pct: pct(Math.abs(ifA - ifB)),
+      root_for: teamName(entry, aSide ? g.a : g.b),
+      your_playoffs_if_they_win_pct: pct(aSide ? pA : pB),
+      your_playoffs_if_they_lose_pct: pct(aSide ? pB : pA),
+      swing_pct: Math.round(Math.abs(score) * 1000) / 10,
     };
-  }).filter(Boolean).sort((a, b) => b.swing_pct - a.swing_pct);
+    if (bA != null) { row.your_bye_if_they_win_pct = pct(aSide ? bA : bB); row.your_bye_if_they_lose_pct = pct(aSide ? bB : bA); }
+    return row;
+  }).filter(r => r && r.swing_pct >= 0.5).sort((a, b) => b.swing_pct - a.swing_pct);
+  if (!rooting.length) rooting.push({ note: 'No other game this week moves your playoff or bye odds.' });
   return { your_game: mine, other_games_ranked: rooting };
 }
 
@@ -147,7 +160,8 @@ export const TOOLS = {
         if (!v || v.playoffs_if_win_pct == null) continue;
         out.push({ league: e.league.name, opponent: v.opponent, win_pct: v.win_pct,
           playoffs_if_win_pct: v.playoffs_if_win_pct, playoffs_if_loss_pct: v.playoffs_if_loss_pct,
-          swing_pct: Math.round((v.playoffs_if_win_pct - v.playoffs_if_loss_pct) * 10) / 10 });
+          bye_if_win_pct: v.bye_if_win_pct, bye_if_loss_pct: v.bye_if_loss_pct,
+          swing_pct: Math.round(((v.playoffs_if_win_pct - v.playoffs_if_loss_pct) + (v.bye_if_win_pct != null ? (v.bye_if_win_pct - v.bye_if_loss_pct) / 2 : 0)) * 10) / 10 });
       }
       return { games: out.sort((a, b) => b.swing_pct - a.swing_pct) };
     },
