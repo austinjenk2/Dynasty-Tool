@@ -5402,6 +5402,23 @@
   .pm-props { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
   .pm-prop { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--surface-2, rgba(0,0,0,.05)); color: var(--muted); }
   .pm-prop b { color: var(--ink); font-weight: 600; margin-right: 3px; }
+  .rc-wrap { margin-bottom: 18px; }
+  .rc-week { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--ink); }
+  .rc-toggle { font: inherit; font-size: 12px; margin-left: 6px; background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; }
+  .rc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 6px 0 14px; }
+  .rc-tile { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .rc-k { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); }
+  .rc-v { font-family: 'Source Serif 4', serif; font-size: 24px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .rc-s { font-size: 11.5px; color: var(--muted); }
+  .rc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px 20px; margin: 4px 0 10px; }
+  .rc-list { margin: 4px 0 8px; padding-left: 20px; font-size: 13px; line-height: 1.6; }
+  .rc-list .cc-num { font-variant-numeric: tabular-nums; margin-left: 4px; }
+  .rc-h { font-family: 'Source Serif 4', serif; font-size: 18px; margin: 18px 0 4px; color: var(--ink); }
+  .rc-chart { width: 100%; max-width: 640px; height: auto; display: block; margin: 4px 0; }
+  .rc-axis { stroke: var(--border); } .rc-mid { stroke: var(--border); stroke-dasharray: 3 4; }
+  .rc-lbl { font-size: 10px; fill: var(--faint); }
+  .rc-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); margin-bottom: 10px; }
+  .rc-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
   .tier-list { display: grid; gap: 6px; margin-top: 10px; }
   .tier-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--border); }
   .tier-name { font-size: 13px; font-weight: 600; color: var(--ink); }
@@ -13064,6 +13081,7 @@
         <span class="week-menu" id="rbYearMenu" hidden></span>
       </span>
     </div>
+    <div id="rbRecap"></div>
     <div id="rbBody"><div class="rb-empty">Connect your Sleeper account to see your results.</div></div>
   </div>
   <div data-view="builder">
@@ -22326,6 +22344,7 @@
         q('notebook', 'settings', () => window.renderRealNotebook && window.renderRealNotebook());
         q('schedule', 'dashboard', () => window.renderRealSchedule && window.renderRealSchedule(window.__scheduleSelectedWeek || undefined));
         q('recordBook', 'records', () => window.renderRealRecordBook && window.renderRealRecordBook());
+        q('recap', 'records', () => window.renderDeskRecap && window.renderDeskRecap());
         q('tanking', 'tanking', () => window.renderRealTankingTracker && window.renderRealTankingTracker());
         q('rbMoney', 'settings', () => window.renderRecordBookMoneySettings && window.renderRecordBookMoneySettings());
         q('blacklist', 'settings', () => renderLeagueBlacklistSettings());
@@ -29698,6 +29717,7 @@
     if (run === ppPickModelRun && typeof onDone === 'function') onDone();
     if (run === ppPickModelRun && window.__ppScenRender) window.__ppScenRender();
     if (run === ppPickModelRun && window.deskDrawTiers) window.deskDrawTiers();
+    if (run === ppPickModelRun && window.deskOddsSnapshot) window.deskOddsSnapshot();
   }
   window.ppBuildPickModels = ppBuildPickModels;
 
@@ -41966,6 +41986,233 @@
     window.__ppScenRender = () => { if (current === 'scen') render(); };
     window.__ppScenText = () => { render(); return box.innerText.replace(/\n{3,}/g, '\n\n'); };
     document.addEventListener('desk:view', (e) => { if (e.detail === 'playoff' && current === 'scen') render(); });
+  })();
+
+  // ---- Weekly recap and season update (Record Book) --------------------
+  // Every league on one page for a finished week: record (contenders and
+  // overall), against the median, all-play, luck, who scored for and
+  // against you and who beat or missed his projection -- then the season:
+  // clinched, eliminated, byes, every team by record, the results that
+  // moved your odds, deadlines and next week's biggest games.
+  (function initRecap() {
+    const box = document.getElementById('rbRecap');
+    if (!box) return;
+    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const pct = (x) => x == null ? '—' : x >= 0.995 ? '>99%' : x <= 0.005 && x > 0 ? '<1%' : Math.round(x * 100) + '%';
+    const HIST = 'deskOddsHistory_v1';
+    let week = null, open = true, token = 0;
+
+    // Odds as they stood each week, kept so next week's recap can say
+    // which results moved them. The first reading of a week is kept: that
+    // is the odds going into it.
+    function hist() { try { return JSON.parse(localStorage.getItem(HIST) || '{}'); } catch (e) { return {}; } }
+    function snapshot() {
+      const h = hist(); let changed = false;
+      Object.values(window.sleeperLeagueData || {}).forEach(e => {
+        if (!e || !e.league || !e.roster) return;
+        const o = window.ppTeamOdds ? window.ppTeamOdds(e, e.roster.roster_id) : null;
+        const wk = Number(e.week) || 0;
+        if (!o || o.playoff == null || !wk) return;
+        const L = h[e.league.league_id] || (h[e.league.league_id] = {});
+        if (!L[wk]) { L[wk] = { p: o.playoff, b: o.bye != null ? o.bye : null }; changed = true; }
+      });
+      if (changed) try { localStorage.setItem(HIST, JSON.stringify(h)); } catch (e) {}
+    }
+    window.deskOddsSnapshot = snapshot;
+
+    const pName = (dict, id) => { const p = dict[id]; return p ? (p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || id) : id; };
+    function userOf(entry, rid) {
+      const r = (entry.allRosters || []).find(x => x.roster_id === rid);
+      const u = r && (entry.users || []).find(x => x.user_id === r.owner_id);
+      return u ? (u.display_name || u.username) : 'Team ' + rid;
+    }
+    function median(a) { const s = a.slice().sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; }
+    function rec(w, l, t) { return `${w}-${l}${t ? '-' + t : ''}`; }
+
+    // Next week's swing in one league: playoff and bye odds with a win
+    // against with a loss, read off the simulated combinations.
+    function nextSwing(entry) {
+      const m = (window.__ppPickModel || {})[entry.league.league_id], cur = m && m.current;
+      if (!cur || !cur.nextCombos || !cur.games || !cur.games[0]) return null;
+      const me = entry.roster.roster_id, g0 = cur.games[0].games;
+      const j = g0.findIndex(g => g.a === me || g.b === me);
+      if (j < 0) return null;
+      const side = g0[j].a === me ? 0 : 1, opp = side === 0 ? g0[j].b : g0[j].a;
+      const P = (t, s) => { let n = 0, h = 0; cur.nextCombos.forEach(c => { if (c.sides[j] === s) { n += c.n; h += c.n * ((c[t] || {})[me] || 0); } }); return n ? h / n : null; };
+      const pw = P('made', side), pl = P('made', 1 - side), bw = cur.byeSlots ? P('bye', side) : null, bl = cur.byeSlots ? P('bye', 1 - side) : null;
+      if (pw == null || pl == null) return null;
+      return { opp, playoff: [pw, pl], bye: bw != null ? [bw, bl] : null, swing: (pw - pl) + (bw != null ? (bw - bl) / 2 : 0) };
+    }
+
+    async function render() {
+      const my = ++token;
+      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster);
+      if (!entries.length) { box.innerHTML = ''; return; }
+      snapshot();
+      const live = Number(window.__sleeperLiveWeek) || Number(entries[0].week) || 1;
+      const lastReg = Math.max(...entries.map(e => ((e.league.settings && e.league.settings.playoff_week_start) || 15) - 1));
+      if (week == null) week = Math.max(1, Math.min(live - 1, lastReg));
+      const season = entries[0].league.season;
+      const dict = window.sleeperGetPlayerDict ? await window.sleeperGetPlayerDict().catch(() => ({})) : {};
+      const projMap = window.sleeperGetWeekProjections ? await window.sleeperGetWeekProjections(season, week).catch(() => null) : null;
+      const rebuild = window.deskRebuildingSet ? window.deskRebuildingSet() : new Set();
+      const tierOf = (n) => window.deskTierOf ? window.deskTierOf(n) : null;
+
+      const games = [];
+      const forP = {}, agP = {};
+      const add = (map, id, pts, proj, league) => {
+        const o = map[id] || (map[id] = { id, pts: 0, proj: 0, nProj: 0, leagues: [] });
+        o.pts += pts; o.leagues.push(league);
+        if (proj != null) { o.proj += proj; o.nProj++; o.over = (o.over || 0) + (pts - proj); }
+      };
+      await Promise.all(entries.map(async (e) => {
+        const pws = ((e.league.settings && e.league.settings.playoff_week_start) || 15);
+        if (week >= pws) return;
+        const ms = await sleeperGetWeekMatchups(e.league.league_id, week).catch(() => []);
+        const me = e.roster.roster_id, mine = ms.find(m => m.roster_id === me);
+        if (!mine || mine.matchup_id == null) return;
+        const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
+        const pts = Number(mine.points) || 0, op = opp ? Number(opp.points) || 0 : null;
+        if (!pts && !op) return;
+        const all = ms.map(m => Number(m.points) || 0).filter(x => x > 0);
+        const med = median(all);
+        const beat = all.filter(x => x < pts).length, lost = all.filter(x => x > pts).length - 0;
+        const res = op == null ? null : pts > op ? 'W' : pts < op ? 'L' : 'T';
+        const contending = !rebuild.has(e.league.name);
+        games.push({ e, pts, op, res, med, medWin: med != null ? (pts > med ? 'W' : pts < med ? 'L' : 'T') : null, apW: beat, apL: Math.max(0, lost), contending,
+          opp: opp ? userOf(e, opp.roster_id) : null, hasMedian: !!(e.league.settings && e.league.settings.league_average_match) });
+        if (!contending) return;
+        const pp = (m, map) => (m.starters || []).forEach(id => {
+          if (!id || id === '0') return;
+          const a = m.players_points && m.players_points[id];
+          if (a == null) return;
+          let proj = null;
+          try { proj = projMap ? sbProjectionFor(id, projMap, e.league) : null; } catch (err) { proj = null; }
+          add(map, id, Number(a), proj != null && Number.isFinite(Number(proj)) ? Number(proj) : null, e.league.name);
+        });
+        pp(mine, forP);
+        if (opp) pp(opp, agP);
+      }));
+      if (my !== token) return;
+
+      const sumRec = (list) => {
+        let w = 0, l = 0, t = 0, mw = 0, ml = 0, aw = 0, al = 0, lucky = 0, unlucky = 0;
+        list.forEach(g => {
+          if (g.res === 'W') w++; else if (g.res === 'L') l++; else if (g.res === 'T') t++;
+          if (g.medWin === 'W') mw++; else if (g.medWin === 'L') ml++;
+          aw += g.apW; al += g.apL;
+          if (g.res === 'W' && g.medWin === 'L') lucky++;
+          if (g.res === 'L' && g.medWin === 'W') unlucky++;
+        });
+        return { w, l, t, mw, ml, aw, al, lucky, unlucky, n: list.length };
+      };
+      const C = sumRec(games.filter(g => g.contending)), A = sumRec(games);
+      const top = (map, key, n, desc = true) => Object.values(map).filter(o => key !== 'over' || (o.nProj && (desc ? o.over > 0 : o.over < 0)))
+        .sort((a, b) => desc ? b[key] - a[key] : a[key] - b[key]).slice(0, n);
+      const pl = (o, key) => `<li><b>${esc(pName(dict, o.id))}</b> <span class="cc-num">${key === 'over' ? (o.over >= 0 ? '+' : '&minus;') + Math.abs(o.over).toFixed(1) : o.pts.toFixed(1)}</span> <span class="cc-dim">${o.leagues.length > 1 ? o.leagues.length + ' leagues' : esc(o.leagues[0])}</span></li>`;
+      const list = (arr, key) => arr.length ? `<ol class="rc-list">${arr.map(o => pl(o, key)).join('')}</ol>` : '<p class="cc-dim">—</p>';
+
+      // Season
+      const season_ = entries.map(e => {
+        const st = e.roster.settings || {};
+        const o = window.ppTeamOdds ? window.ppTeamOdds(e, e.roster.roster_id) : null;
+        const pf = (r) => { const s = (r && r.settings) || {}; return (s.fpts || 0) + (s.fpts_decimal || 0) / 100; };
+        const rs = e.allRosters || [];
+        const pfRank = 1 + rs.filter(r => pf(r) > pf(e.roster)).length;
+        const g = (st.wins || 0) + (st.losses || 0) + (st.ties || 0);
+        return { e, w: st.wins || 0, l: st.losses || 0, t: st.ties || 0, wp: g ? ((st.wins || 0) + (st.ties || 0) / 2) / g : 0, o, pfRank, teams: rs.length, tier: tierOf(e.league.name), contending: !rebuild.has(e.league.name) };
+      });
+      const tot = (arr) => arr.reduce((a, s) => { a.w += s.w; a.l += s.l; a.t += s.t; return a; }, { w: 0, l: 0, t: 0 });
+      const sc = tot(season_.filter(s => s.contending)), sa = tot(season_);
+      const withO = season_.filter(s => s.o && s.o.playoff != null);
+      const clinched = withO.filter(s => s.o.playoff >= 0.995).length, out = withO.filter(s => s.o.playoff <= 0.005).length;
+      const byeLock = withO.filter(s => s.o.bye != null && s.o.bye >= 0.995).length;
+      const expPlayoffs = withO.reduce((a, s) => a + s.o.playoff, 0), expByes = withO.reduce((a, s) => a + (s.o.bye || 0), 0);
+
+      // Every team by record: win rate across, points-for rank down.
+      const TC = { juggernaut: '#1f7a4d', contender: '#3a8f5c', bubble: '#b8860b', retool: '#8a5a44', tank: '#a33a3a' };
+      const W = 560, H = 230, pad = 34;
+      const dots = season_.map(s => {
+        const x = pad + s.wp * (W - 2 * pad), y = pad + ((s.pfRank - 1) / Math.max(1, s.teams - 1)) * (H - 2 * pad);
+        const seed = s.o && s.o.likelySeed ? ' · likely seed ' + s.o.likelySeed : '';
+        return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" fill="${TC[s.tier] || '#7a8aa0'}" fill-opacity=".85"><title>${esc(s.e.league.name)} — ${rec(s.w, s.l, s.t)} · PF rank ${s.pfRank} of ${s.teams}${seed} · playoffs ${pct(s.o && s.o.playoff)}</title></circle>`;
+      }).join('');
+      const chart = `<svg class="rc-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Every team by record and points-for rank">
+        <line x1="${pad}" y1="${H - pad + 8}" x2="${W - pad}" y2="${H - pad + 8}" class="rc-axis"/>
+        <line x1="${W / 2}" y1="${pad - 8}" x2="${W / 2}" y2="${H - pad + 8}" class="rc-mid"/>
+        <text x="${pad}" y="${H - 8}" class="rc-lbl">0% wins</text><text x="${W - pad}" y="${H - 8}" class="rc-lbl" text-anchor="end">100%</text>
+        <text x="${W / 2}" y="${H - 8}" class="rc-lbl" text-anchor="middle">.500</text>
+        <text x="6" y="${pad + 3}" class="rc-lbl">1st PF</text><text x="6" y="${H - pad + 3}" class="rc-lbl">last</text>
+        ${dots}</svg>
+        <div class="rc-legend">${(window.DESK_TIERS || []).map(t => `<span><i style="background:${TC[t.id]}"></i>${t.label}</span>`).join('')}</div>`;
+
+      // Results that moved the odds: odds going into this week against going into the next.
+      const h = hist(), movers = [];
+      games.forEach(g => {
+        const L = h[g.e.league.league_id] || {}, a = L[week], b = L[week + 1];
+        if (!a || !b) return;
+        movers.push({ g, dp: b.p - a.p, db: a.b != null && b.b != null ? b.b - a.b : null, a, b });
+      });
+      movers.sort((x, y) => Math.abs(y.dp) + Math.abs(y.db || 0) - Math.abs(x.dp) - Math.abs(x.db || 0));
+      const mv = (m) => `<li><b>${m.g.res === 'W' ? 'Win' : m.g.res === 'L' ? 'Loss' : 'Tie'}</b> vs ${esc(m.g.opp || '')} <span class="cc-dim">· ${esc(m.g.e.league.name)}</span> — playoffs ${pct(m.a.p)} &rarr; <b>${pct(m.b.p)}</b>${m.db != null && Math.abs(m.db) >= 0.01 ? `, bye ${pct(m.a.b)} &rarr; <b>${pct(m.b.b)}</b>` : ''}</li>`;
+      const ups = movers.filter(m => m.dp + (m.db || 0) > 0.005).slice(0, 5), downs = movers.filter(m => m.dp + (m.db || 0) < -0.005).slice(0, 5);
+
+      // Deadlines in the next two weeks, and next week's biggest games.
+      const dls = entries.filter(e => { const d = e.league.settings && e.league.settings.trade_deadline; return d && d >= live && d <= live + 1; })
+        .map(e => `<li>${esc(e.league.name)} <span class="cc-dim">· week ${e.league.settings.trade_deadline}</span></li>`);
+      const nxt = entries.map(e => ({ e, s: nextSwing(e) })).filter(x => x.s && x.s.swing >= 0.03).sort((a, b) => b.s.swing - a.s.swing).slice(0, 8);
+
+      const weeks = []; for (let w = 1; w <= lastReg; w++) weeks.push(w);
+      const r1 = (x) => Number.isFinite(x) ? x : 0;
+      box.innerHTML = `
+        <section class="cc-league rc-wrap">
+          <div class="cc-league-head"><h2>Week ${week} recap</h2>
+            <span><select class="rc-week" aria-label="Week">${weeks.map(w => `<option value="${w}"${w === week ? ' selected' : ''}>Week ${w}</option>`).join('')}</select>
+            <button type="button" class="rc-toggle">${open ? 'Hide' : 'Show'}</button></span></div>
+          <div class="cc-group"${open ? '' : ' hidden'}>
+            ${games.length ? `
+            <div class="rc-tiles">
+              <div class="rc-tile"><div class="rc-k">Contenders</div><div class="rc-v">${rec(C.w, C.l, C.t)}</div><div class="rc-s">Juggernaut, Contender, Bubble</div></div>
+              <div class="rc-tile"><div class="rc-k">All leagues</div><div class="rc-v">${rec(A.w, A.l, A.t)}</div><div class="rc-s">${A.n} games</div></div>
+              <div class="rc-tile"><div class="rc-k">Vs the median</div><div class="rc-v">${rec(C.mw, C.ml)}</div><div class="rc-s">contenders</div></div>
+              <div class="rc-tile"><div class="rc-k">All-play</div><div class="rc-v">${rec(C.aw, C.al)}</div><div class="rc-s">${C.aw + C.al ? Math.round(C.aw / (C.aw + C.al) * 100) : 0}% of every team, every league</div></div>
+              <div class="rc-tile"><div class="rc-k">Lucky wins</div><div class="rc-v">${C.lucky}</div><div class="rc-s">won while under the median</div></div>
+              <div class="rc-tile"><div class="rc-k">Unlucky losses</div><div class="rc-v">${C.unlucky}</div><div class="rc-s">lost while over the median</div></div>
+            </div>
+            <div class="rc-grid">
+              <div><div class="pp-scen-label">Scored the most for you</div>${list(top(forP, 'pts', 5), 'pts')}</div>
+              <div><div class="pp-scen-label">Scored the most against you</div>${list(top(agP, 'pts', 5), 'pts')}</div>
+              <div><div class="pp-scen-label">Beat their projection (yours)</div>${list(top(forP, 'over', 5), 'over')}</div>
+              <div><div class="pp-scen-label">Missed their projection (yours)</div>${list(top(forP, 'over', 5, false), 'over')}</div>
+              <div><div class="pp-scen-label">Killed you (theirs, over projection)</div>${list(top(agP, 'over', 5), 'over')}</div>
+              <div><div class="pp-scen-label">Bailed you out (theirs, under projection)</div>${list(top(agP, 'over', 5, false), 'over')}</div>
+            </div>
+            <p class="pp-note">Players and luck count your contending leagues; a player in several leagues is added up across them. Projections are Sleeper's for that week, in each league's scoring.</p>` : `<p class="cc-dim">No finished games for week ${week}.</p>`}
+
+            <h3 class="rc-h">Season so far</h3>
+            <div class="rc-tiles">
+              <div class="rc-tile"><div class="rc-k">Contenders</div><div class="rc-v">${rec(sc.w, sc.l, sc.t)}</div><div class="rc-s">all leagues ${rec(sa.w, sa.l, sa.t)}</div></div>
+              <div class="rc-tile"><div class="rc-k">Clinched</div><div class="rc-v">${clinched}</div><div class="rc-s">${byeLock} with the bye locked</div></div>
+              <div class="rc-tile"><div class="rc-k">Eliminated</div><div class="rc-v">${out}</div><div class="rc-s">of ${entries.length} leagues</div></div>
+              <div class="rc-tile"><div class="rc-k">Projected playoffs</div><div class="rc-v">${r1(expPlayoffs).toFixed(1)}</div><div class="rc-s">teams, on average</div></div>
+              <div class="rc-tile"><div class="rc-k">Projected byes</div><div class="rc-v">${r1(expByes).toFixed(1)}</div><div class="rc-s">teams, on average</div></div>
+            </div>
+            <div class="pp-scen-label">Every team by record</div>${chart}
+            ${movers.length ? `<div class="rc-grid">
+              <div><div class="pp-scen-label">Results that helped most</div>${ups.length ? `<ul class="rc-list">${ups.map(mv).join('')}</ul>` : '<p class="cc-dim">—</p>'}</div>
+              <div><div class="pp-scen-label">Results that hurt most</div>${downs.length ? `<ul class="rc-list">${downs.map(mv).join('')}</ul>` : '<p class="cc-dim">—</p>'}</div></div>`
+              : `<p class="pp-note">Which results moved your playoff and bye odds the most starts showing next week: the Desk now records your odds going into each week.</p>`}
+            <div class="rc-grid">
+              <div><div class="pp-scen-label">Biggest games next week</div>${nxt.length ? `<ul class="rc-list">${nxt.map(x => `<li><b>${esc(x.e.league.name)}</b> vs ${esc(userOf(x.e, x.s.opp))} <span class="cc-dim">— playoffs ${pct(x.s.playoff[0])} with a win, ${pct(x.s.playoff[1])} with a loss${x.s.bye ? `; bye ${pct(x.s.bye[0])} / ${pct(x.s.bye[1])}` : ''}</span></li>`).join('')}</ul>` : '<p class="cc-dim">Nothing much riding on next week, or the odds are still simulating.</p>'}</div>
+              <div><div class="pp-scen-label">Trade deadlines coming up</div>${dls.length ? `<ul class="rc-list">${dls.join('')}</ul>` : '<p class="cc-dim">None in the next two weeks.</p>'}</div>
+            </div>
+          </div>
+        </section>`;
+    }
+    box.addEventListener('change', (ev) => { if (ev.target.classList.contains('rc-week')) { week = Number(ev.target.value); render(); } });
+    box.addEventListener('click', (ev) => { if (ev.target.closest('.rc-toggle')) { open = !open; render(); } });
+    window.renderDeskRecap = render;
+    document.addEventListener('desk:view', (e) => { if (e.detail === 'records') render(); });
   })();
 
 </script>
