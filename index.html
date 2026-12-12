@@ -5407,7 +5407,10 @@
   .tier-name { font-size: 13px; font-weight: 600; color: var(--ink); }
   .tier-btns { display: flex; gap: 4px; flex-wrap: wrap; }
   .tier-btn { font: inherit; font-size: 11.5px; font-weight: 600; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
-  .tier-btn.is-suggested { border-style: dashed; color: var(--ink); }
+  .tier-btn.is-auto { opacity: .78; }
+  .tier-src { font-size: 11px; font-weight: 500; color: var(--faint); margin-left: 4px; }
+  .tier-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+  .tier-reset { font: inherit; font-size: 11.5px; background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; }
   .tier-btn.is-active { color: #fff; border-color: transparent; }
   .tier-btn.tier-juggernaut.is-active { background: #1f7a4d; }
   .tier-btn.tier-contender.is-active { background: #3a8f5c; }
@@ -13429,7 +13432,7 @@
 
     <div class="settings-panel">
       <div class="settings-label">League tiers</div>
-      <div class="settings-sub">Where each team stands this season. Juggernaut, Contender and Bubble count in your season record; Retool and Full Tank are left out, and the trade ideas sell for youth and picks there. Unset leagues show a suggestion from the playoff odds. Which matchups you care about <i>this week</i> is set separately on The Slate.</div>
+      <div class="settings-sub">Where each team stands this season. Juggernaut, Contender and Bubble count in your season record; Retool and Full Tank are left out, and the trade ideas sell for youth and picks there. Every league gets a tier from its playoff and title odds automatically (Desk pick) and moves with them; click a different tier to pin your own, or click the Desk pick to go back to automatic. Which matchups you care about <i>this week</i> is set separately on The Slate.</div>
       <div class="tier-list" id="tierList"></div>
     </div>
 
@@ -29694,6 +29697,7 @@
     }
     if (run === ppPickModelRun && typeof onDone === 'function') onDone();
     if (run === ppPickModelRun && window.__ppScenRender) window.__ppScenRender();
+    if (run === ppPickModelRun && window.deskDrawTiers) window.deskDrawTiers();
   }
   window.ppBuildPickModels = ppBuildPickModels;
 
@@ -34439,7 +34443,10 @@
   //                                       engine sells for youth there
   // Separate from the weekly "Irrelevant Leagues" list above, which is
   // about which matchups you care about this week and nothing more.
-  const DESK_TIER_KEY = 'deskLeagueTiers';
+  // Only your overrides are stored; every other league takes the tier the
+  // Desk works out for it (deskSuggestTier), so a team moves on its own
+  // as its season turns -- until you pin it.
+  const DESK_TIER_KEY = 'deskLeagueTiers_v2';
   const DESK_TIERS = [
     { id: 'juggernaut', label: 'Juggernaut', note: 'The favorite. Built to win it all.' },
     { id: 'contender', label: 'Contender', note: 'Should make the playoffs.' },
@@ -34451,13 +34458,7 @@
   function deskGetTiers() {
     let t = null;
     try { t = JSON.parse(localStorage.getItem(DESK_TIER_KEY) || 'null'); } catch (e) { t = null; }
-    if (!t) {
-      // First run: the teams already marked as tanking start as Full Tank.
-      t = {};
-      sbGetTankList().forEach(n => { t[n] = 'tank'; });
-      try { localStorage.setItem(DESK_TIER_KEY, JSON.stringify(t)); } catch (e) {}
-    }
-    return t;
+    return t || {};
   }
   function deskSetTier(name, tier) {
     const t = deskGetTiers();
@@ -34466,19 +34467,37 @@
     if (window.deskDataChanged) window.deskDataChanged();
   }
   // Suggested from the season simulation when you have not set one.
+  //   Juggernaut  playoffs 85%+ and a real title shot (20%+)
+  //   Contender   playoffs 60%+
+  //   Bubble      playoffs 15%+
+  //   Full Tank   out of it with a losing record under .300
+  //   Retool      out of it otherwise
   function deskSuggestTier(entry) {
-    const o = window.ppTeamOdds && entry && entry.roster ? window.ppTeamOdds(entry, entry.roster.roster_id) : null;
-    if (!o || o.playoff == null) return null;
+    if (!entry || !entry.roster) return null;
+    const o = window.ppTeamOdds ? window.ppTeamOdds(entry, entry.roster.roster_id) : null;
+    const st = entry.roster.settings || {};
+    const g = (st.wins || 0) + (st.losses || 0) + (st.ties || 0);
+    const wp = g ? ((st.wins || 0) + (st.ties || 0) / 2) / g : null;
+    if (!o || o.playoff == null) return wp == null ? null : wp < 0.3 ? 'tank' : null;
     if (o.playoff >= 0.85 && (o.title == null || o.title >= 0.2)) return 'juggernaut';
-    if (o.playoff >= 0.65) return 'contender';
-    if (o.playoff >= 0.2) return 'bubble';
-    return 'retool';
+    if (o.playoff >= 0.6) return 'contender';
+    if (o.playoff >= 0.15) return 'bubble';
+    return wp != null && wp < 0.3 ? 'tank' : 'retool';
   }
-  function deskTierOf(name) { return deskGetTiers()[name] || null; }
+  function deskEntryByName(name) {
+    return Object.values(window.sleeperLeagueData || {}).find(e => e && e.league && e.league.name === name) || null;
+  }
+  // Your pick if you made one, the Desk's otherwise.
+  function deskTierOf(name) { return deskGetTiers()[name] || deskSuggestTier(deskEntryByName(name)); }
   // Leagues left out of the season record and played as a rebuild.
   function deskRebuildingSet() {
-    const t = deskGetTiers();
-    return new Set(Object.keys(t).filter(n => t[n] === 'retool' || t[n] === 'tank'));
+    const out = new Set();
+    Object.values(window.sleeperLeagueData || {}).forEach(e => {
+      if (!e || !e.league) return;
+      const t = deskTierOf(e.league.name);
+      if (t === 'retool' || t === 'tank') out.add(e.league.name);
+    });
+    return out;
   }
   window.deskGetTiers = deskGetTiers; window.deskSetTier = deskSetTier; window.deskTierOf = deskTierOf;
   window.deskSuggestTier = deskSuggestTier; window.deskRebuildingSet = deskRebuildingSet;
@@ -41323,19 +41342,27 @@
         .sort((a, b) => a.league.name.localeCompare(b.league.name));
       if (!entries.length) { box.innerHTML = '<div class="settings-sub">Connect a Sleeper account to set tiers.</div>'; return; }
       const tiers = window.deskGetTiers();
-      box.innerHTML = entries.map(e => {
-        const name = e.league.name, set = tiers[name], sug = set ? null : window.deskSuggestTier(e);
+      const pinned = entries.filter(e => tiers[e.league.name]).length;
+      box.innerHTML = (pinned ? `<div class="tier-top"><span class="cc-dim">${pinned} set by you</span><button type="button" class="tier-reset" data-tier-reset>Reset all to Desk picks</button></div>` : '') + entries.map(e => {
+        const name = e.league.name, set = tiers[name], auto = window.deskSuggestTier(e), cur = set || auto;
         const st = e.roster.settings || {};
-        return `<div class="tier-row"><div class="tier-name">${esc(name)} <span class="cc-dim">${st.wins || 0}-${st.losses || 0}</span></div><div class="tier-btns">${
-          window.DESK_TIERS.map(t => `<button type="button" class="tier-btn tier-${t.id}${set === t.id ? ' is-active' : ''}${sug === t.id ? ' is-suggested' : ''}" data-league="${esc(name)}" data-tier="${t.id}" title="${esc(t.note)}${sug === t.id ? ' (suggested)' : ''}">${t.label}</button>`).join('')
+        return `<div class="tier-row"><div class="tier-name">${esc(name)} <span class="cc-dim">${st.wins || 0}-${st.losses || 0}</span> <span class="tier-src">${set ? 'set by you' : auto ? 'Desk pick' : 'waiting on odds'}</span></div><div class="tier-btns">${
+          window.DESK_TIERS.map(t => `<button type="button" class="tier-btn tier-${t.id}${cur === t.id ? ' is-active' : ''}${cur === t.id && !set ? ' is-auto' : ''}" data-league="${esc(name)}" data-tier="${t.id}" title="${esc(t.note)}${auto === t.id ? ' (Desk pick)' : ''}">${t.label}</button>`).join('')
         }</div></div>`;
       }).join('');
     }
     box.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-tier-reset]')) {
+        try { localStorage.removeItem('deskLeagueTiers_v2'); } catch (e) {}
+        if (window.deskDataChanged) window.deskDataChanged();
+        draw(); return;
+      }
       const b = ev.target.closest('[data-tier]');
       if (!b) return;
-      const cur = window.deskTierOf(b.dataset.league);
-      window.deskSetTier(b.dataset.league, cur === b.dataset.tier ? null : b.dataset.tier);
+      const name = b.dataset.league, e = Object.values(window.sleeperLeagueData || {}).find(x => x && x.league && x.league.name === name);
+      const auto = window.deskSuggestTier(e), set = window.deskGetTiers()[name];
+      // Clicking the Desk's own pick, or your pick again, goes back to auto.
+      window.deskSetTier(name, (b.dataset.tier === auto || b.dataset.tier === set) ? null : b.dataset.tier);
       draw();
     });
     document.addEventListener('desk:view', (e) => { if (e.detail === 'settings') draw(); });
