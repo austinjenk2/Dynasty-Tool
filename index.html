@@ -5402,6 +5402,18 @@
   .pm-props { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
   .pm-prop { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--surface-2, rgba(0,0,0,.05)); color: var(--muted); }
   .pm-prop b { color: var(--ink); font-weight: 600; margin-right: 3px; }
+  .tier-list { display: grid; gap: 6px; margin-top: 10px; }
+  .tier-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .tier-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+  .tier-btns { display: flex; gap: 4px; flex-wrap: wrap; }
+  .tier-btn { font: inherit; font-size: 11.5px; font-weight: 600; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+  .tier-btn.is-suggested { border-style: dashed; color: var(--ink); }
+  .tier-btn.is-active { color: #fff; border-color: transparent; }
+  .tier-btn.tier-juggernaut.is-active { background: #1f7a4d; }
+  .tier-btn.tier-contender.is-active { background: #3a8f5c; }
+  .tier-btn.tier-bubble.is-active { background: #b8860b; }
+  .tier-btn.tier-retool.is-active { background: #8a5a44; }
+  .tier-btn.tier-tank.is-active { background: #a33a3a; }
   .proj-grade { margin-top: 14px; display: grid; gap: 8px; justify-items: start; }
   .proj-grade table { width: auto; }
   .proj-source-options { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
@@ -5517,7 +5529,7 @@
       <div class="record-card">
         <div>
           <div class="record-label">2026 COMBINED RECORD</div>
-          <div class="record-sub">Total record among leagues not marked as tanking</div>
+          <div class="record-sub">Juggernaut, Contender and Bubble leagues (Retool and Full Tank left out)</div>
         </div>
         <div class="record-value"><span class="win">12</span><span class="sep">-</span><span class="loss">4</span></div>
       </div>
@@ -13413,6 +13425,12 @@
           <div class="mode-chooser-name">Redraft Room</div>
         </div>
       </div>
+    </div>
+
+    <div class="settings-panel">
+      <div class="settings-label">League tiers</div>
+      <div class="settings-sub">Where each team stands this season. Juggernaut, Contender and Bubble count in your season record; Retool and Full Tank are left out, and the trade ideas sell for youth and picks there. Unset leagues show a suggestion from the playoff odds. Which matchups you care about <i>this week</i> is set separately on The Slate.</div>
+      <div class="tier-list" id="tierList"></div>
     </div>
 
     <div class="settings-panel">
@@ -23988,7 +24006,8 @@
       // Same list the Matchup Hub's "Tanking Teams / Irrelevant Leagues"
       // toggle writes, so a league unchecked there drops out of the record
       // here without having to be marked twice.
-      const tankList = (typeof sbGetTankList === 'function') ? sbGetTankList() : new Set();
+      // Season record: the Retool and Full Tank tiers are left out (Settings).
+      const tankList = (typeof deskRebuildingSet === 'function') ? deskRebuildingSet() : new Set();
       const isTanking = (r) => r && r.league && tankList.has(r.league.name);
       const active = rbSortRows(rbRows.filter(r => !isTanking(r)));
       const tanking = rbSortRows(rbRows.filter(isTanking));
@@ -30064,7 +30083,7 @@
     // Counting them here meant the two numbers on one row disagreed about
     // which leagues they covered, and the headline record folded in teams
     // that are losing on purpose.
-    const recordTankList = (typeof sbGetTankList === 'function') ? sbGetTankList() : new Set();
+    const recordTankList = (typeof deskRebuildingSet === 'function') ? deskRebuildingSet() : new Set();
     const recordEntries = entries.filter(e => e.league && !recordTankList.has(e.league.name));
     // Head-to-head only: the median result is a second, separate outcome
     // and folding it in here made this number disagree with the weeks a
@@ -30123,7 +30142,7 @@
     // wrong, so the card says what it left out and what those teams did.
     const recordSubEl = document.querySelector('.record-row .record-card .record-sub');
     if (recordSubEl) {
-      recordSubEl.textContent = 'Total record among leagues not marked as tanking';
+      recordSubEl.textContent = 'Juggernaut, Contender and Bubble leagues (Retool and Full Tank left out)';
     }
     if (recordValues[1]) {
       recordValues[1].innerHTML = projWinSum == null ? '<span class="sep">&hellip;</span>'
@@ -30491,7 +30510,7 @@
 
     const dyn = all.filter(e => sbLeagueIsDynasty(e.league));
     const red = all.filter(e => !sbLeagueIsDynasty(e.league));
-    const tankList = (typeof sbGetTankList === 'function') ? sbGetTankList() : new Set();
+    const tankList = (typeof deskRebuildingSet === 'function') ? deskRebuildingSet() : new Set();
     const set = (id, text) => { const el = document.getElementById(id); if (el) el.innerHTML = text; };
 
     const recordOf = (list) => {
@@ -34412,6 +34431,57 @@
     try { return new Set(JSON.parse(localStorage.getItem(SB_TANK_KEY) || '[]')); }
     catch (e) { return new Set(); }
   }
+  // ---- League tiers ----------------------------------------------------
+  // Where each team stands for the season, set in Settings:
+  //   juggernaut / contender / bubble  -- count in your season record
+  //   retool / tank                    -- left out of it, and the trade
+  //                                       engine sells for youth there
+  // Separate from the weekly "Irrelevant Leagues" list above, which is
+  // about which matchups you care about this week and nothing more.
+  const DESK_TIER_KEY = 'deskLeagueTiers';
+  const DESK_TIERS = [
+    { id: 'juggernaut', label: 'Juggernaut', note: 'The favorite. Built to win it all.' },
+    { id: 'contender', label: 'Contender', note: 'Should make the playoffs.' },
+    { id: 'bubble', label: 'Bubble', note: 'Could go either way.' },
+    { id: 'retool', label: 'Retool', note: 'Torn down, building back.' },
+    { id: 'tank', label: 'Full Tank', note: 'Losing on purpose for the pick.' },
+  ];
+  window.DESK_TIERS = DESK_TIERS;
+  function deskGetTiers() {
+    let t = null;
+    try { t = JSON.parse(localStorage.getItem(DESK_TIER_KEY) || 'null'); } catch (e) { t = null; }
+    if (!t) {
+      // First run: the teams already marked as tanking start as Full Tank.
+      t = {};
+      sbGetTankList().forEach(n => { t[n] = 'tank'; });
+      try { localStorage.setItem(DESK_TIER_KEY, JSON.stringify(t)); } catch (e) {}
+    }
+    return t;
+  }
+  function deskSetTier(name, tier) {
+    const t = deskGetTiers();
+    if (tier) t[name] = tier; else delete t[name];
+    try { localStorage.setItem(DESK_TIER_KEY, JSON.stringify(t)); } catch (e) {}
+    if (window.deskDataChanged) window.deskDataChanged();
+  }
+  // Suggested from the season simulation when you have not set one.
+  function deskSuggestTier(entry) {
+    const o = window.ppTeamOdds && entry && entry.roster ? window.ppTeamOdds(entry, entry.roster.roster_id) : null;
+    if (!o || o.playoff == null) return null;
+    if (o.playoff >= 0.85 && (o.title == null || o.title >= 0.2)) return 'juggernaut';
+    if (o.playoff >= 0.65) return 'contender';
+    if (o.playoff >= 0.2) return 'bubble';
+    return 'retool';
+  }
+  function deskTierOf(name) { return deskGetTiers()[name] || null; }
+  // Leagues left out of the season record and played as a rebuild.
+  function deskRebuildingSet() {
+    const t = deskGetTiers();
+    return new Set(Object.keys(t).filter(n => t[n] === 'retool' || t[n] === 'tank'));
+  }
+  window.deskGetTiers = deskGetTiers; window.deskSetTier = deskSetTier; window.deskTierOf = deskTierOf;
+  window.deskSuggestTier = deskSuggestTier; window.deskRebuildingSet = deskRebuildingSet;
+
   function sbSaveTankList(set) {
     // Contending vs. rebuilding changes trade ideas, odds and more.
     if (window.deskDataChanged) window.deskDataChanged();
@@ -38065,7 +38135,7 @@
       const perTarget = opts.partnerId ? 3 : 1;
       const me = entry.roster.roster_id;
       const league = entry.league;
-      const myMode = tankList.has(league.name) ? 'rebuild' : 'contend';
+      const myMode = (typeof deskRebuildingSet === 'function' ? deskRebuildingSet() : tankList).has(league.name) ? 'rebuild' : 'contend';
       const slots = (league.roster_positions || []).filter(p => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
       const eligible = typeof SB_SLOT_ELIGIBLE !== 'undefined' ? SB_SLOT_ELIGIBLE : {};
       // Best lineup on rest-of-season points per game, narrowest slot first.
@@ -40271,7 +40341,7 @@
         : { id: a.id, name: res.name(a), pos: a.p.position || null, age: a.p.age || null, value: Math.round(a.value * 100) / 100 };
       const r2 = (x) => Math.round(x * 100) / 100;
       return {
-        your_plan_in_this_league: res.mode === 'rebuild' ? 'rebuilding (marked as tanking)' : 'contending',
+        your_plan_in_this_league: (typeof deskTierOf === 'function' && deskTierOf(entry.league.name)) || (res.mode === 'rebuild' ? 'rebuilding' : 'contending'),
         your_lineup_points_per_week: r2(res.myLineTotal),
         ideas: res.ideas.map(i => ({
           partner: agentTeamName(entry, i.partner.roster_id),
@@ -41243,6 +41313,34 @@
     if (window.deskDataChanged) window.deskDataChanged();
     if (window.sleeperReloadAll) window.sleeperReloadAll();
   };
+  (function wireTierSetting() {
+    const box = document.getElementById('tierList');
+    if (!box) return;
+    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function draw() {
+      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster)
+        .sort((a, b) => a.league.name.localeCompare(b.league.name));
+      if (!entries.length) { box.innerHTML = '<div class="settings-sub">Connect a Sleeper account to set tiers.</div>'; return; }
+      const tiers = window.deskGetTiers();
+      box.innerHTML = entries.map(e => {
+        const name = e.league.name, set = tiers[name], sug = set ? null : window.deskSuggestTier(e);
+        const st = e.roster.settings || {};
+        return `<div class="tier-row"><div class="tier-name">${esc(name)} <span class="cc-dim">${st.wins || 0}-${st.losses || 0}</span></div><div class="tier-btns">${
+          window.DESK_TIERS.map(t => `<button type="button" class="tier-btn tier-${t.id}${set === t.id ? ' is-active' : ''}${sug === t.id ? ' is-suggested' : ''}" data-league="${esc(name)}" data-tier="${t.id}" title="${esc(t.note)}${sug === t.id ? ' (suggested)' : ''}">${t.label}</button>`).join('')
+        }</div></div>`;
+      }).join('');
+    }
+    box.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-tier]');
+      if (!b) return;
+      const cur = window.deskTierOf(b.dataset.league);
+      window.deskSetTier(b.dataset.league, cur === b.dataset.tier ? null : b.dataset.tier);
+      draw();
+    });
+    document.addEventListener('desk:view', (e) => { if (e.detail === 'settings') draw(); });
+    window.deskDrawTiers = draw;
+    draw();
+  })();
   (function wireProjectionSetting() {
     const box = document.getElementById('projSourceOptions');
     if (!box) return;
