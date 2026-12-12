@@ -118,3 +118,17 @@ runs the same tools as the in-site Advisor.
 - **Manager activity ratings** with Scout links; **rookie draft board** with exposure (yours, the manager on the clock, any manager).
 - **Team-adjusted value** (rest-of-season value plus an age/production decline curve), **consensus market**.
 - **Phone alerts**: about 60 minutes before each kickoff window, every inactive player starting for or against you, from Sleeper's injury status.
+
+## Server engine (for the MCP server)
+
+`api/_engine/sim.generated.js` is **generated** from `index.html` by
+`scripts/build-engine.mjs` on every `npm run build`: it pulls out
+`ppSimulateSeason`, `ppTeamOdds`, the projection and win-probability
+functions and everything they reach, so the server runs the page's own
+maths. Never edit it by hand; change `index.html` and rebuild.
+`api/_engine/desk.js` supplies what the browser normally would (Sleeper
+requests, caches, a stand-in `window`) and exposes `leagues(username)` and
+`odds(entry)`. Checked identical to the page's numbers on synthetic
+leagues (plain, median, with an injured starter). Not yet replicated on
+the server: the Vegas-lines projection source for the live week and ESPN
+live game data, so mid-game and live-week numbers can differ slightly.
