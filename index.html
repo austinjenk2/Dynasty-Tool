@@ -5413,6 +5413,15 @@
   .rc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px 20px; margin: 4px 0 10px; }
   .rc-list { margin: 4px 0 8px; padding-left: 20px; font-size: 13px; line-height: 1.6; }
   .rc-list .cc-num { font-variant-numeric: tabular-nums; margin-left: 4px; }
+  .rc-v-sm { font-size: 17px; line-height: 1.3; }
+  .rc-line { font-size: 13px; color: var(--muted); margin: 4px 0 12px; }
+  .rc-share { font: inherit; font-size: 12px; margin-left: 8px; background: none; border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; color: var(--ink); cursor: pointer; }
+  .rc-pop { position: fixed; inset: 0; background: rgba(15,22,32,.45); display: flex; align-items: center; justify-content: center; z-index: 9000; padding: 20px; }
+  .rc-pop-card { background: var(--card, #fff); color: var(--ink); border-radius: 16px; padding: 24px 26px; max-width: 420px; width: 100%; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+  .rc-pop-big { font-family: 'Source Serif 4', serif; font-size: 40px; font-weight: 700; margin: 6px 0; }
+  .rc-pop-big span { font-size: 14px; font-weight: 500; color: var(--muted); font-family: inherit; }
+  .rc-pop-card p { font-size: 14px; color: var(--muted); line-height: 1.5; }
+  .rc-pop-btns { display: flex; gap: 12px; align-items: center; margin-top: 14px; }
   .rc-h { font-family: 'Source Serif 4', serif; font-size: 18px; margin: 18px 0 4px; color: var(--ink); }
   .rc-chart { width: 100%; max-width: 640px; height: auto; display: block; margin: 4px 0; }
   .rc-axis { stroke: var(--border); } .rc-mid { stroke: var(--border); stroke-dasharray: 3 4; }
@@ -29718,6 +29727,7 @@
     if (run === ppPickModelRun && window.__ppScenRender) window.__ppScenRender();
     if (run === ppPickModelRun && window.deskDrawTiers) window.deskDrawTiers();
     if (run === ppPickModelRun && window.deskOddsSnapshot) window.deskOddsSnapshot();
+    if (run === ppPickModelRun && window.deskRecapPopup) setTimeout(() => window.deskRecapPopup(), 1500);
   }
   window.ppBuildPickModels = ppBuildPickModels;
 
@@ -42028,6 +42038,7 @@
     }
     function median(a) { const s = a.slice().sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; }
     function rec(w, l, t) { return `${w}-${l}${t ? '-' + t : ''}`; }
+    function ordinal(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 
     // Next week's swing in one league: playoff and bye odds with a win
     // against with a loss, read off the simulated combinations.
@@ -42079,7 +42090,24 @@
         const beat = all.filter(x => x < pts).length, lost = all.filter(x => x > pts).length - 0;
         const res = op == null ? null : pts > op ? 'W' : pts < op ? 'L' : 'T';
         const contending = !rebuild.has(e.league.name);
-        games.push({ e, pts, op, res, med, medWin: med != null ? (pts > med ? 'W' : pts < med ? 'L' : 'T') : null, apW: beat, apL: Math.max(0, lost), contending,
+        // Best lineup he could have set from the players he had that week.
+        const slots = (e.league.roster_positions || []).filter(x => x !== 'BN' && x !== 'IR' && x !== 'TAXI');
+        const pp0 = mine.players_points || {};
+        const blocked = new Set([].concat(e.roster.reserve || [], e.roster.taxi || []));
+        const pool = (mine.players || []).filter(id => id && id !== '0' && pp0[id] != null && !blocked.has(id) && dict[id]);
+        const used = new Set(); let opt = 0;
+        slots.slice().sort((a, b) => ((SB_SLOT_ELIGIBLE[a] || []).length - (SB_SLOT_ELIGIBLE[b] || []).length)).forEach(slot => {
+          const ok = SB_SLOT_ELIGIBLE[slot] || [];
+          let best = null;
+          pool.forEach(id => { if (!used.has(id) && ok.includes(dict[id].position) && (best == null || pp0[id] > pp0[best])) best = id; });
+          if (best != null) { used.add(best); opt += Number(pp0[best]) || 0; }
+        });
+        const starters = new Set(mine.starters || []);
+        const benchStar = [...used].filter(id => !starters.has(id)).sort((a, b) => pp0[b] - pp0[a])[0] || null;
+        const topOf = (m) => { const q = m && m.players_points || {}; return (m && m.starters || []).filter(id => q[id] != null).sort((a, b) => q[b] - q[a])[0] || null; };
+        games.push({ e, pts, op, res, med, opt: Math.max(opt, pts), benchStar, benchStarPts: benchStar ? Number(pp0[benchStar]) : 0,
+          rank: 1 + all.filter(x => x > pts).length, teams: all.length,
+          decider: res === 'W' ? topOf(mine) : res === 'L' ? topOf(opp) : null, deciderPts: res === 'W' ? (pp0[topOf(mine)] || 0) : res === 'L' ? ((opp.players_points || {})[topOf(opp)] || 0) : 0, medWin: med != null ? (pts > med ? 'W' : pts < med ? 'L' : 'T') : null, apW: beat, apL: Math.max(0, lost), contending,
           opp: opp ? userOf(e, opp.roster_id) : null, hasMedian: !!(e.league.settings && e.league.settings.league_average_match) });
         if (!contending) return;
         const pp = (m, map) => (m.starters || []).forEach(id => {
@@ -42111,6 +42139,83 @@
         .sort((a, b) => desc ? b[key] - a[key] : a[key] - b[key]).slice(0, n);
       const pl = (o, key) => `<li><b>${esc(pName(dict, o.id))}</b> <span class="cc-num">${key === 'over' ? (o.over >= 0 ? '+' : '&minus;') + Math.abs(o.over).toFixed(1) : o.pts.toFixed(1)}</span> <span class="cc-dim">${o.leagues.length > 1 ? o.leagues.length + ' leagues' : esc(o.leagues[0])}</span></li>`;
       const list = (arr, key) => arr.length ? `<ol class="rc-list">${arr.map(o => pl(o, key)).join('')}</ol>` : '<p class="cc-dim">—</p>';
+
+      // Weekly extras
+      const cg = games.filter(g => g.contending);
+      const benchLost = cg.reduce((a, g) => a + Math.max(0, g.opt - g.pts), 0);
+      const flips = cg.filter(g => g.res === 'L' && g.op != null && g.opt > g.op);
+      const worstBench = cg.filter(g => g.benchStar).sort((a, b) => (b.opt - b.pts) - (a.opt - a.pts))[0];
+      const close = games.filter(g => g.op != null && Math.abs(g.pts - g.op) < 5).sort((a, b) => Math.abs(a.pts - a.op) - Math.abs(b.pts - b.op));
+      const byRank = cg.slice().sort((a, b) => (a.rank / a.teams) - (b.rank / b.teams));
+      const potw = top(forP, 'pts', 1)[0], bust = Object.values(forP).filter(o => o.nProj).sort((a, b) => a.over - b.over)[0];
+
+      // The whole season so far, week by week: luck, MVPs and killers.
+      const lastDone = Math.min(live - 1, lastReg);
+      const seasonRows = [], mvp = {}, killer = {};
+      await Promise.all(entries.filter(e => !rebuild.has(e.league.name)).map(async e => {
+        const pws = ((e.league.settings && e.league.settings.playoff_week_start) || 15);
+        let w = 0, l = 0, t = 0, apW = 0, apG = 0;
+        for (let wk = 1; wk <= Math.min(lastDone, pws - 1); wk++) {
+          const ms = await sleeperGetWeekMatchups(e.league.league_id, wk).catch(() => []);
+          const me = e.roster.roster_id, mine = ms.find(m => m.roster_id === me);
+          if (!mine || mine.matchup_id == null) continue;
+          const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
+          const pts = Number(mine.points) || 0, op = opp ? Number(opp.points) || 0 : 0;
+          if (!pts && !op) continue;
+          if (pts > op) w++; else if (pts < op) l++; else t++;
+          const others = ms.filter(m => m.roster_id !== me).map(m => Number(m.points) || 0);
+          apW += others.filter(x => x < pts).length + others.filter(x => x === pts).length / 2; apG += others.length;
+          const addS = (m, map, won) => (m.starters || []).forEach(id => {
+            const a = m.players_points && m.players_points[id]; if (a == null || !id || id === '0') return;
+            const o = map[id] || (map[id] = { id, pts: 0, games: 0, decided: 0, leagues: new Set() });
+            o.pts += Number(a); o.games++; o.leagues.add(e.league.name); if (won) o.decided++;
+          });
+          addS(mine, mvp, pts > op);
+          if (opp) addS(opp, killer, pts < op);
+        }
+        const g = w + l + t;
+        if (g) seasonRows.push({ e, w, l, t, exp: apG ? apW / apG * g : null, apPct: apG ? apW / apG : null });
+      }));
+      if (my !== token) return;
+      seasonRows.forEach(x => { x.luck = x.exp == null ? 0 : (x.w + x.t / 2) - x.exp; });
+      seasonRows.sort((a, b) => b.luck - a.luck);
+      const seasonTop = (map) => Object.values(map).sort((a, b) => b.pts - a.pts).slice(0, 5);
+
+      // Strength of schedule left: the average strength of the teams you
+      // still play, against every other team's in the same league.
+      const sos = entries.filter(e => !rebuild.has(e.league.name)).map(e => {
+        const m = (window.__ppPickModel || {})[e.league.league_id], cur = m && m.current;
+        if (!cur || !cur.model || !cur.games || !cur.games.length) return null;
+        const left = {};
+        cur.games.forEach(wk => (wk.games || []).forEach(g => {
+          (left[g.a] = left[g.a] || []).push(g.b); (left[g.b] = left[g.b] || []).push(g.a);
+        }));
+        const avg = (id) => { const L = left[id] || []; return L.length ? L.reduce((a, o) => a + ((cur.model[o] || {}).mean || 0), 0) / L.length : null; };
+        const me = e.roster.roster_id, mine = avg(me);
+        if (mine == null) return null;
+        const all = Object.keys(left).map(Number).map(avg).filter(x => x != null);
+        const lgMean = Object.values(cur.model).reduce((a, x) => a + (x.mean || 0), 0) / Math.max(1, Object.keys(cur.model).length);
+        return { e, diff: mine - lgMean, rank: 1 + all.filter(x => x > mine).length, of: all.length, games: (left[me] || []).length };
+      }).filter(Boolean).sort((a, b) => b.diff - a.diff);
+
+      // Money: buy-ins (Settings) still alive, and what the title odds say.
+      const money = entries.map(e => ({ e, net: window.rbGetNet ? Math.abs(window.rbGetNet(e.league.league_id, e.league.season) || 0) : 0,
+        o: window.ppTeamOdds ? window.ppTeamOdds(e, e.roster.roster_id) : null })).filter(x => x.net > 0);
+      const alive = money.filter(x => x.o && x.o.playoff > 0.005);
+      const aliveSum = alive.reduce((a, x) => a + x.net, 0), titleEq = alive.reduce((a, x) => a + x.net * (x.o.title || 0), 0);
+
+      // Clinch watch: what one result does this week.
+      const watch = [];
+      entries.forEach(e => {
+        const s = nextSwing(e), o = window.ppTeamOdds ? window.ppTeamOdds(e, e.roster.roster_id) : null;
+        if (!s || !o) return;
+        const who = esc(userOf(e, s.opp));
+        if (o.playoff < 0.995 && s.playoff[0] >= 0.995) watch.push(`<li><b>${esc(e.league.name)}</b>: beat ${who} and you're <b class="cc-good">in</b></li>`);
+        if (s.bye && o.bye < 0.995 && s.bye[0] >= 0.995) watch.push(`<li><b>${esc(e.league.name)}</b>: beat ${who} and the <b class="cc-good">bye is yours</b></li>`);
+        if (o.playoff > 0.005 && s.playoff[1] <= 0.005) watch.push(`<li><b>${esc(e.league.name)}</b>: lose to ${who} and you're <b class="cc-bad">out</b></li>`);
+      });
+      window.__deskRecapSummary = { week, C, A, potw: potw ? { name: pName(dict, potw.id), pts: potw.pts, leagues: potw.leagues.length } : null,
+        benchLost, flips: flips.length, close: close.length, lucky: C.lucky, unlucky: C.unlucky };
 
       // Season
       const season_ = entries.map(e => {
@@ -42155,7 +42260,6 @@
       });
       movers.sort((x, y) => Math.abs(y.dp) + Math.abs(y.db || 0) - Math.abs(x.dp) - Math.abs(x.db || 0));
       const mv = (m) => `<li><b>${m.g.res === 'W' ? 'Win' : m.g.res === 'L' ? 'Loss' : 'Tie'}</b> vs ${esc(m.g.opp || '')} <span class="cc-dim">· ${esc(m.g.e.league.name)}</span> — playoffs ${pct(m.a.p)} &rarr; <b>${pct(m.b.p)}</b>${m.db != null && Math.abs(m.db) >= 0.01 ? `, bye ${pct(m.a.b)} &rarr; <b>${pct(m.b.b)}</b>` : ''}</li>`;
-      const ups = movers.filter(m => m.dp + (m.db || 0) > 0.005).slice(0, 5), downs = movers.filter(m => m.dp + (m.db || 0) < -0.005).slice(0, 5);
 
       // Deadlines in the next two weeks, and next week's biggest games.
       const dls = entries.filter(e => { const d = e.league.settings && e.league.settings.trade_deadline; return d && d >= live && d <= live + 1; })
@@ -42168,6 +42272,7 @@
         <section class="cc-league rc-wrap">
           <div class="cc-league-head"><h2>Week ${week} recap</h2>
             <span><select class="rc-week" aria-label="Week">${weeks.map(w => `<option value="${w}"${w === week ? ' selected' : ''}>Week ${w}</option>`).join('')}</select>
+            <button type="button" class="rc-share">Share image</button>
             <button type="button" class="rc-toggle">${open ? 'Hide' : 'Show'}</button></span></div>
           <div class="cc-group"${open ? '' : ' hidden'}>
             ${games.length ? `
@@ -42187,7 +42292,16 @@
               <div><div class="pp-scen-label">Killed you (theirs, over projection)</div>${list(top(agP, 'over', 5), 'over')}</div>
               <div><div class="pp-scen-label">Bailed you out (theirs, under projection)</div>${list(top(agP, 'over', 5, false), 'over')}</div>
             </div>
-            <p class="pp-note">Players and luck count your contending leagues; a player in several leagues is added up across them. Projections are Sleeper's for that week, in each league's scoring.</p>` : `<p class="cc-dim">No finished games for week ${week}.</p>`}
+            <div class="rc-tiles">
+              <div class="rc-tile"><div class="rc-k">Player of the week</div><div class="rc-v rc-v-sm">${potw ? esc(pName(dict, potw.id)) : '—'}</div><div class="rc-s">${potw ? potw.pts.toFixed(1) + ' pts' + (potw.leagues.length > 1 ? ' across ' + potw.leagues.length + ' leagues' : ' · ' + esc(potw.leagues[0])) : ''}</div></div>
+              <div class="rc-tile"><div class="rc-k">Biggest bust</div><div class="rc-v rc-v-sm">${bust && bust.over < 0 ? esc(pName(dict, bust.id)) : '—'}</div><div class="rc-s">${bust && bust.over < 0 ? '&minus;' + Math.abs(bust.over).toFixed(1) + ' under projection' + (bust.leagues.length > 1 ? ', ' + bust.leagues.length + ' leagues' : '') : ''}</div></div>
+              <div class="rc-tile"><div class="rc-k">Left on the bench</div><div class="rc-v">${benchLost.toFixed(1)}</div><div class="rc-s">${flips.length ? `<b>${flips.length}</b> loss${flips.length === 1 ? '' : 'es'} a best lineup would have won` : 'no loss a best lineup would have won'}</div></div>
+              <div class="rc-tile"><div class="rc-k">Best score</div><div class="rc-v rc-v-sm">${byRank[0] ? byRank[0].pts.toFixed(1) : '—'}</div><div class="rc-s">${byRank[0] ? `${byRank[0].rank === 1 ? 'top' : ordinal(byRank[0].rank)} of ${byRank[0].teams} · ${esc(byRank[0].e.league.name)}` : ''}</div></div>
+              <div class="rc-tile"><div class="rc-k">Worst score</div><div class="rc-v rc-v-sm">${byRank.length > 1 ? byRank[byRank.length - 1].pts.toFixed(1) : '—'}</div><div class="rc-s">${byRank.length > 1 ? `${ordinal(byRank[byRank.length - 1].rank)} of ${byRank[byRank.length - 1].teams} · ${esc(byRank[byRank.length - 1].e.league.name)}` : ''}</div></div>
+            </div>
+            ${worstBench && worstBench.opt - worstBench.pts >= 1 ? `<p class="rc-line">Costliest bench: <b>${esc(pName(dict, worstBench.benchStar))}</b> scored ${worstBench.benchStarPts.toFixed(1)} on your bench in ${esc(worstBench.e.league.name)} (${(worstBench.opt - worstBench.pts).toFixed(1)} left on the bench there${worstBench.res === 'L' && worstBench.opt > worstBench.op ? ', and it was the difference' : ''}).</p>` : ''}
+            ${close.length ? `<div class="pp-scen-label">Closest games</div><ul class="rc-list">${close.slice(0, 6).map(g => `<li><b class="${g.res === 'W' ? 'cc-good' : g.res === 'L' ? 'cc-bad' : ''}">${g.res === 'W' ? 'Won' : g.res === 'L' ? 'Lost' : 'Tied'}</b> by ${Math.abs(g.pts - g.op).toFixed(1)} vs ${esc(g.opp || '')} <span class="cc-dim">· ${esc(g.e.league.name)}${g.decider ? ` · ${esc(pName(dict, g.decider))} ${Number(g.deciderPts).toFixed(1)}` : ''}</span></li>`).join('')}</ul>` : ''}
+            <p class="pp-note">Players, luck and the bench count your contending leagues; a player in several leagues is added up across them. Projections are Sleeper's for that week, in each league's scoring.</p>` : `<p class="cc-dim">No finished games for week ${week}.</p>`}
 
             <h3 class="rc-h">Season so far</h3>
             <div class="rc-tiles">
@@ -42198,10 +42312,19 @@
               <div class="rc-tile"><div class="rc-k">Projected byes</div><div class="rc-v">${r1(expByes).toFixed(1)}</div><div class="rc-s">teams, on average</div></div>
             </div>
             <div class="pp-scen-label">Every team by record</div>${chart}
-            ${movers.length ? `<div class="rc-grid">
-              <div><div class="pp-scen-label">Results that helped most</div>${ups.length ? `<ul class="rc-list">${ups.map(mv).join('')}</ul>` : '<p class="cc-dim">—</p>'}</div>
-              <div><div class="pp-scen-label">Results that hurt most</div>${downs.length ? `<ul class="rc-list">${downs.map(mv).join('')}</ul>` : '<p class="cc-dim">—</p>'}</div></div>`
-              : `<p class="pp-note">Which results moved your playoff and bye odds the most starts showing next week: the Desk now records your odds going into each week.</p>`}
+            <div class="pp-scen-label">How this week moved your odds</div>
+            ${movers.length ? `<ul class="rc-list">${movers.filter(m => m.g.contending).map(mv).join('')}</ul>`
+              : `<p class="pp-note">Starts showing next week: the Desk now records your odds going into each week, so it can say what each result did to them.</p>`}
+            ${watch.length ? `<div class="pp-scen-label">Clinch watch, this week</div><ul class="rc-list">${watch.join('')}</ul>` : ''}
+            <div class="rc-grid">
+              <div><div class="pp-scen-label">Luck, by league</div>${seasonRows.length ? `<ul class="rc-list">${seasonRows.map(x => `<li><b>${esc(x.e.league.name)}</b> ${rec(x.w, x.l, x.t)} <span class="cc-dim">· all-play says ${x.exp.toFixed(1)} wins</span> <b class="${x.luck >= 0.5 ? 'cc-good' : x.luck <= -0.5 ? 'cc-bad' : ''}">${x.luck >= 0 ? '+' : '&minus;'}${Math.abs(x.luck).toFixed(1)}</b></li>`).join('')}</ul><p class="pp-note">Plus means more wins than your scoring earned (lucky); minus means fewer.</p>` : '<p class="cc-dim">—</p>'}</div>
+              <div><div class="pp-scen-label">Schedule left, hardest first</div>${sos.length ? `<ul class="rc-list">${sos.map(x => `<li><b>${esc(x.e.league.name)}</b> <span class="cc-dim">· ${x.games} game${x.games === 1 ? '' : 's'}</span> ${x.diff >= 0 ? '+' : '&minus;'}${Math.abs(x.diff).toFixed(1)} pts/wk <span class="cc-dim">· ${ordinal(x.rank)} hardest of ${x.of}</span></li>`).join('')}</ul><p class="pp-note">How much stronger (+) or weaker your remaining opponents are than the league's average team.</p>` : '<p class="cc-dim">Waiting on the odds.</p>'}</div>
+            </div>
+            <div class="rc-grid">
+              <div><div class="pp-scen-label">Season MVPs (for you)</div>${list(seasonTop(mvp).map(o => Object.assign({}, o, { leagues: [...o.leagues] })), 'pts')}</div>
+              <div><div class="pp-scen-label">Season killers (against you)</div>${list(seasonTop(killer).map(o => Object.assign({}, o, { leagues: [...o.leagues] })), 'pts')}</div>
+            </div>
+            ${money.length ? `<div class="pp-scen-label">Money</div><p class="rc-line">$${aliveSum.toLocaleString()} of buy-ins in ${alive.length} league${alive.length === 1 ? '' : 's'} still alive. Weighted by your title odds, that is $${Math.round(titleEq).toLocaleString()} worth of championships.</p>` : ''}
             <div class="rc-grid">
               <div><div class="pp-scen-label">Biggest games next week</div>${nxt.length ? `<ul class="rc-list">${nxt.map(x => `<li><b>${esc(x.e.league.name)}</b> vs ${esc(userOf(x.e, x.s.opp))} <span class="cc-dim">— playoffs ${pct(x.s.playoff[0])} with a win, ${pct(x.s.playoff[1])} with a loss${x.s.bye ? `; bye ${pct(x.s.bye[0])} / ${pct(x.s.bye[1])}` : ''}</span></li>`).join('')}</ul>` : '<p class="cc-dim">Nothing much riding on next week, or the odds are still simulating.</p>'}</div>
               <div><div class="pp-scen-label">Trade deadlines coming up</div>${dls.length ? `<ul class="rc-list">${dls.join('')}</ul>` : '<p class="cc-dim">None in the next two weeks.</p>'}</div>
@@ -42210,7 +42333,82 @@
         </section>`;
     }
     box.addEventListener('change', (ev) => { if (ev.target.classList.contains('rc-week')) { week = Number(ev.target.value); render(); } });
-    box.addEventListener('click', (ev) => { if (ev.target.closest('.rc-toggle')) { open = !open; render(); } });
+    box.addEventListener('click', (ev) => {
+      if (ev.target.closest('.rc-toggle')) { open = !open; render(); }
+      if (ev.target.closest('.rc-share')) shareImage();
+    });
+
+    // A picture of the week for a group chat: 1080 x 1350, the shape a
+    // phone shows whole.
+    function drawCard(sum, season) {
+      const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
+      const x = c.getContext('2d');
+      const g = x.createLinearGradient(0, 0, 0, 1350); g.addColorStop(0, '#1d2a3a'); g.addColorStop(1, '#3b4a5e');
+      x.fillStyle = g; x.fillRect(0, 0, 1080, 1350);
+      x.fillStyle = '#c8d3df'; x.font = '600 34px "Source Serif 4", Georgia, serif'; x.fillText('THE DESK', 80, 120);
+      x.fillStyle = '#fff'; x.font = '700 96px "Source Serif 4", Georgia, serif'; x.fillText(`Week ${sum.week}`, 80, 240);
+      const tile = (i, k, v, sub) => {
+        const col = i % 2, row = Math.floor(i / 2), X = 80 + col * 470, Y = 320 + row * 250;
+        x.fillStyle = 'rgba(255,255,255,0.08)'; x.beginPath(); x.roundRect ? x.roundRect(X, Y, 440, 220, 24) : x.rect(X, Y, 440, 220); x.fill();
+        x.fillStyle = '#9fb0c2'; x.font = '700 26px system-ui, sans-serif'; x.fillText(k.toUpperCase(), X + 32, Y + 56);
+        x.fillStyle = '#fff'; x.font = `700 ${String(v).length > 9 ? 52 : 80}px "Source Serif 4", Georgia, serif`; x.fillText(String(v), X + 32, Y + 145);
+        x.fillStyle = '#c8d3df'; x.font = '400 26px system-ui, sans-serif'; x.fillText(sub || '', X + 32, Y + 192);
+      };
+      const C = sum.C;
+      tile(0, 'Contenders', `${C.w}-${C.l}${C.t ? '-' + C.t : ''}`, `all leagues ${sum.A.w}-${sum.A.l}`);
+      tile(1, 'All-play', `${C.aw}-${C.al}`, `${C.aw + C.al ? Math.round(C.aw / (C.aw + C.al) * 100) : 0}% of every team`);
+      tile(2, 'Player of the week', sum.potw ? sum.potw.name : '—', sum.potw ? `${sum.potw.pts.toFixed(1)} pts${sum.potw.leagues > 1 ? ' · ' + sum.potw.leagues + ' leagues' : ''}` : '');
+      tile(3, 'Luck', `${sum.lucky}W / ${sum.unlucky}L`, 'lucky wins / unlucky losses');
+      tile(4, 'Season', season || '—', 'contending record');
+      tile(5, 'Bench', sum.benchLost.toFixed(1), sum.flips ? `${sum.flips} loss${sum.flips === 1 ? '' : 'es'} it cost` : 'cost no games');
+      x.fillStyle = '#9fb0c2'; x.font = '400 24px system-ui, sans-serif'; x.fillText('Every league, one page', 80, 1290);
+      return c;
+    }
+    async function shareImage() {
+      const sum = window.__deskRecapSummary;
+      if (!sum) return;
+      const season = (box.querySelector('.rc-h + .rc-tiles .rc-v') || {}).textContent || '';
+      const c = drawCard(sum, season);
+      const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+      const file = new File([blob], `desk-week-${sum.week}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: `Week ${sum.week}` }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }
+    window.__deskRecapCard = drawCard;
+
+    // Once a week, after Monday night: a note that the recap is ready.
+    const SEEN = 'deskRecapSeenWeek';
+    async function maybePopup() {
+      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster);
+      const live = Number(window.__sleeperLiveWeek) || (entries[0] && Number(entries[0].week)) || 0;
+      const wk = live - 1;
+      if (!entries.length || wk < 1 || Number(localStorage.getItem(SEEN) || 0) >= wk || document.getElementById('rcPop')) return;
+      const lastReg = Math.max(...entries.map(e => ((e.league.settings && e.league.settings.playoff_week_start) || 15) - 1));
+      if (wk > lastReg + 3) return;
+      week = Math.min(wk, lastReg);
+      await render();
+      const sum = window.__deskRecapSummary;
+      if (!sum || !sum.A || !sum.A.n) return;
+      const pop = document.createElement('div');
+      pop.id = 'rcPop'; pop.className = 'rc-pop';
+      pop.innerHTML = `<div class="rc-pop-card" role="dialog" aria-label="Weekly recap">
+        <div class="rc-k">Week ${sum.week} recap</div>
+        <div class="rc-pop-big">${sum.C.w}-${sum.C.l}${sum.C.t ? '-' + sum.C.t : ''} <span>in your contending leagues</span></div>
+        <p>${sum.potw ? `Player of the week: <b>${esc(sum.potw.name)}</b>, ${sum.potw.pts.toFixed(1)} pts. ` : ''}All-play ${sum.C.aw}-${sum.C.al}.${sum.close ? ` ${sum.close} game${sum.close === 1 ? '' : 's'} decided by under 5.` : ''}</p>
+        <div class="rc-pop-btns"><button type="button" class="tb-btn" data-rc="open">See the recap</button><button type="button" class="rc-toggle" data-rc="close">Dismiss</button></div></div>`;
+      document.body.appendChild(pop);
+      pop.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-rc]');
+        if (!b && ev.target !== pop) return;
+        try { localStorage.setItem(SEEN, String(wk)); } catch (e) {}
+        pop.remove();
+        if (b && b.dataset.rc === 'open' && window.goToSection) window.goToSection('records');
+      });
+    }
+    window.deskRecapPopup = maybePopup;
     window.renderDeskRecap = render;
     document.addEventListener('desk:view', (e) => { if (e.detail === 'records') render(); });
   })();

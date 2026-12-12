@@ -108,3 +108,13 @@ questions with the site's own numbers, on your Claude subscription.
 
 The page exposes `window.desk` (see `.claude/skills/desk/SKILL.md`), which
 runs the same tools as the in-site Advisor.
+
+## Backlog (parked, agreed with the owner)
+
+- **Trade review** in the season update: each trade this season and the points per week it has added or cost since.
+- **End-of-season recap**, with year-over-year comparisons.
+- **Playoff odds over the season** as a graph per league in Playoff Picture (the recap shows only this week's change). History is recorded from week 15 of 2026 on (`deskOddsHistory_v1`).
+- **Desk Projection grading** stays internal (Settings button), not in the recap.
+- **Manager activity ratings** with Scout links; **rookie draft board** with exposure (yours, the manager on the clock, any manager).
+- **Team-adjusted value** (rest-of-season value plus an age/production decline curve), **consensus market**.
+- **Phone alerts**: about 60 minutes before each kickoff window, every inactive player starting for or against you, from Sleeper's injury status.
