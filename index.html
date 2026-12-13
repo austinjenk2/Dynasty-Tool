@@ -43024,7 +43024,16 @@
           const ok = SB_SLOT_ELIGIBLE[slotsAll[i]] || [];
           let best = null, bv = -1e9;
           pool.forEach(id => { if (!used.has(id) && ok.includes(dict[id].position)) { const v = ptsOf(id); if (v > bv) { bv = v; best = id; } } });
-          if (best != null) { used.add(best); cf += bv; }
+          if (best != null && bv > 0) { used.add(best); cf += bv; return; }
+          // Nobody on the bench could play the slot: a streamer would have.
+          // Replacement level is the average of the three lowest-scoring
+          // starters at his position across the league that week.
+          const pos = dict[sid] && dict[sid].position;
+          const lows = [];
+          ms.forEach(m => { if (m.roster_id === me) return; (m.starters || []).forEach(id => { if (id && dict[id] && dict[id].position === pos) { const v = (m.players_points || {})[id]; if (v != null) lows.push(Number(v)); } }); });
+          lows.sort((x, y) => x - y);
+          const repl = lows.length ? lows.slice(0, 3).reduce((x, y) => x + y, 0) / Math.min(3, lows.length) : 0;
+          cf += Math.max(repl, best != null ? bv : 0);
         });
         weeks++;
         if (!touched) continue;
@@ -43177,6 +43186,26 @@
             // further than everyone else did.
             L.movers[pid] = { d: b - a * marketScale(ts), raw: b - a, since: arrived[pid] ? 'trade' : 'start' };
           });
+          // The whole team: what it was worth when the season started
+          // against what it is worth now, trades included. The September
+          // roster is today's with every in-season trade undone.
+          const gotIn = new Set(), gaveOut = new Set(), pk = { got: 0, gave: 0 };
+          (e.trades || []).filter(t => sbTradeCompletedAt(t) >= seasonStart).forEach(t => {
+            Object.entries(t.adds || {}).forEach(([pid, rid]) => { if (rid === me) gotIn.add(pid); });
+            Object.entries(t.drops || {}).forEach(([pid, rid]) => { if (rid === me) gaveOut.add(pid); });
+            (t.draft_picks || []).forEach(x => {
+              const v = ppPickValueResolved(null, x.round, dict, e, x) || 0;
+              if (x.owner_id === me) pk.got += v; else if (x.previous_owner_id === me) pk.gave += v;
+            });
+          });
+          const nowIds = (e.roster.players || []).filter(id => id && id !== '0');
+          const startIds = nowIds.filter(id => !gotIn.has(id)).concat([...gaveOut].filter(id => !nowIds.includes(id)));
+          const vAt = (id) => ppValueForPlayerIdAt(id, dict, seasonStart) || 0;
+          L.port = {
+            start: startIds.reduce((a, id) => a + vAt(id), 0) + pk.gave,
+            now: nowIds.reduce((a, id) => a + (ppValueForPlayerId(id, dict) || 0), 0) + pk.got,
+            scale: marketScale(seasonStart),
+          };
         }
         return L;
       }));
@@ -43244,7 +43273,9 @@
       const mvList = (arr) => arr.length ? `<ol class="rc-list rc-plist">${arr.map(o => `<li>${hs(o.id)}${esc(pName(dict, o.id))} <span class="cc-dim">&nbsp;${o.lg} league${o.lg === 1 ? '' : 's'}${o.traded ? ', ' + o.traded + ' by trade' : ''}</span><span class="cc-num ${o.d >= 0 ? 'sr-pos' : 'sr-neg'}">${sgn(o.d, 2)}</span></li>`).join('')}</ol>` : '<p class="rc-line">No value history for this season yet.</p>';
       const gainers = mvArr.slice().sort((a, b) => b.d - a.d).slice(0, 5).filter(o => o.d > 0.005);
       const losers = mvArr.slice().sort((a, b) => a.d - b.d).slice(0, 5).filter(o => o.d < -0.005);
-      const totalMv = mvArr.reduce((a, o) => a + o.d, 0), totalRaw = mvArr.reduce((a, o) => a + o.raw, 0);
+      const ports = leagues.filter(L => L.port);
+      const pStart = ports.reduce((a, L) => a + L.port.start, 0), pNow = ports.reduce((a, L) => a + L.port.now, 0);
+      const pScaled = ports.reduce((a, L) => a + L.port.start * L.port.scale, 0);
 
       return `
         <div class="sr-head"><div><b>${season} season</b> <span class="cc-dim">through week ${lastWeek}</span></div>
@@ -43257,7 +43288,7 @@
           <div class="rc-tile"><div class="rc-k">Luck</div><div class="rc-v">${sgn(sum('luck'))}</div><div class="rc-s">wins over what your scores earned</div></div>
           <div class="rc-tile"><div class="rc-k">Lineups</div><div class="rc-v">${eff != null ? Math.round(eff * 100) + '%' : '—'}</div><div class="rc-s">of the best possible, ${Math.round(sum('opt') - sum('pf'))} pts left on benches</div></div>
           <div class="rc-tile"><div class="rc-k">Close games</div><div class="rc-v">${rec(leagues.reduce((a, L) => a + L.close[0], 0), leagues.reduce((a, L) => a + L.close[1], 0))}</div><div class="rc-s">decided by under 5</div></div>
-          ${mvArr.length ? `<div class="rc-tile${totalMv >= 0 ? ' rc-win' : ' rc-loss'}"><div class="rc-k">Portfolio vs market</div><div class="rc-v">${sgn(totalMv, 1)}</div><div class="rc-s">${sgn(totalRaw, 1)} before adjusting for the whole market</div></div>` : ''}
+          ${ports.length ? `<div class="rc-tile${pNow >= pStart ? ' rc-win' : ' rc-loss'}"><div class="rc-k">Portfolio value</div><div class="rc-v">${sgn(pNow - pStart, 1)}</div><div class="rc-s">${pStart.toFixed(1)} at the start &rarr; ${pNow.toFixed(1)} now, trades included &middot; ${sgn(pNow - pScaled, 1)} against the market</div></div>` : ''}
           ${money ? `<div class="rc-tile rc-win"><div class="rc-k">Winnings</div><div class="rc-v">$${money.toLocaleString()}</div><div class="rc-s">from titles</div></div>` : ''}
         </div>
         <table class="sr-table"><thead><tr><th>League</th><th>${anyPO ? 'Finish' : 'Playoffs'}</th><th>Record</th><th>Points</th><th>All-play</th><th>Luck</th><th>Best week</th></tr></thead><tbody>
@@ -43297,7 +43328,7 @@
             ${bench && bench.opt - bench.pf > 0 ? `<li>Most left on the bench: <b>${esc(bench.e.league.name)}</b>, ${Math.round(bench.opt - bench.pf)} pts.</li>` : ''}
           </ul></div>
         </div>
-        <p class="pp-note">Records, all-play and luck are regular-season weeks. Luck is your wins against the wins your weekly scores would have earned against the whole league. Projection lists add up each player's points over or under his projection, week by week, in each league's scoring. Trade value is what each side is worth today; a draft pick that has not been made yet is valued at what that pick is worth today, both then and now, so it adds nothing to how a trade aged. Wins replays every regular-season week since the trade without it: the players you got leave the lineup and the best player you would still have had (your bench, or whoever you sent away, at what he really scored) takes the slot. Portfolio counts every player on your rosters now, from the start of the season or the day you traded for him, against the whole market: values across the board fell over the season, so each starting value is scaled to today's total first. Trades are not in it; they have their own line above. Finishes come from Sleeper's playoff bracket.</p>`;
+        <p class="pp-note">Records, all-play and luck are regular-season weeks. Luck is your wins against the wins your weekly scores would have earned against the whole league. Projection lists add up each player's points over or under his projection, week by week, in each league's scoring. Trade value is what each side is worth today; a draft pick that has not been made yet is valued at what that pick is worth today, both then and now, so it adds nothing to how a trade aged. Wins replays every regular-season week since the trade without it: the players you got leave the lineup and the best player you would still have had (your bench, or whoever you sent away, at what he really scored) takes the slot, or a streamer at the position's replacement level (the average of the three lowest-scoring starters there that week) when nobody on the bench could play it. Portfolio value is every team you have, at September's values as it stood then (today's roster with every in-season trade undone) against today's roster at today's values, trades and picks included. "Against the market" first scales September's values to today's total, since values across the board fell over the season. The gained and lost lists count each player you hold from the start of the season, or from the day you traded for him, against that same market. Finishes come from Sleeper's playoff bracket.</p>`;
     }
 
     async function render() {
