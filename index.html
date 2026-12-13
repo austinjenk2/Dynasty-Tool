@@ -1740,8 +1740,10 @@
      drive arc and a per-game hero -- is gone. It animated on every tick of
      a page that re-renders every twenty seconds, and it showed one game at
      a time, which is the opposite of what this page is for. */
-  .gc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-  .gc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-content: start; }
+  .gc-split { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
+  /* The Press Box is the NFL slate alone now (the play-by-play lives on
+     The Slate), so the games take the whole width. */
+  .gc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; align-content: start; }
   .gc-grid .gc-card { width: auto; min-width: 0; margin: 0; flex: none; scroll-snap-align: none; }
   /* The open game's panel spans the whole left half rather than living
      inside a 300px card, which is the only way a box score fits. */
@@ -3210,26 +3212,36 @@
   .settings-sub { font-size: 12px; color: var(--muted); margin-top: 4px; max-width: 520px; }
   .settings-panel + .settings-panel { margin-top: 16px; }
   /* ---- Press Box: your matchups, live ------------------------------- */
-  .lv-switch { margin-left: auto; }
-  [data-view="gamecast"].lv-mode-matchups #gcGrid { display: none; }
-  [data-view="gamecast"]:not(.lv-mode-matchups) #lvCol { display: none; }
-  .lv-col { min-width: 0; }
-  .lv-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-  .lv-sum { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; min-width: 104px; }
-  .lv-sum b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; line-height: 1.15; }
-  .lv-sum span { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted, #6b7280); }
-  .lv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-  .lv-card { position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px 12px; cursor: pointer;
-    transition: border-color .4s, box-shadow .4s, transform .25s; }
-  .lv-card:hover { transform: translateY(-1px); }
-  .lv-card.is-up { border-color: #16a34a; box-shadow: 0 0 0 2px rgba(22,163,74,.25); }
-  .lv-card.is-down { border-color: #dc2626; box-shadow: 0 0 0 2px rgba(220,38,38,.22); }
-  .lv-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .lv-logo { width: 26px; height: 26px; border-radius: 6px; flex-shrink: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 12px; }
-  .lv-logo img { width: 100%; height: 100%; object-fit: cover; }
-  .lv-name { min-width: 0; flex: 1; }
-  .lv-name b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lv-name small { display: block; font-size: 11px; color: var(--muted, #6b7280); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* The Slate: matchups on the left, the play-by-play on the right. */
+  .sb-live-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 30%); gap: 14px; align-items: start; }
+  .sb-live-main { min-width: 0; }
+  .sb-feed-col .gc-feed { max-height: calc(100vh - 150px); }
+  .sb-feed-col .gc-panel-head { flex-wrap: wrap; gap: 6px; }
+  .sb-feed-col .ww-toggle { padding-left: 8px; padding-right: 8px; }
+  @media (max-width: 1100px) { .sb-live-layout { grid-template-columns: 1fr; } .sb-feed-col { position: static; } }
+  /* Standard view: a narrow column of cards beside the open matchup. */
+  .sb-live-main .sb-split { grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); }
+  .sb-gridview .sb-live-main .sb-split { grid-template-columns: 1fr; }
+  .sb-gridview .sb-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  @media (max-width: 1100px) { .sb-live-main .sb-split { grid-template-columns: 1fr; } }
+  /* The compact card. */
+  .sb-card.sb-card-v2 { position: relative; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "logo main pct" "bar bar bar" "score score score";
+    column-gap: 9px; row-gap: 0; align-items: center; padding: 10px 12px 10px; border-radius: 10px; background: var(--surface);
+    transition: border-color .4s, box-shadow .4s, transform .2s; }
+  .sb-card-v2:hover { transform: translateY(-1px); }
+  .sb-card-v2 .sb-card-logo { grid-area: logo; width: 28px; height: 28px; font-size: 11px; }
+  .sb-card-v2 .sb-card-main { grid-area: main; }
+  .sb-card-v2 .sb-card-name { font-size: 13px; }
+  .sb-card-v2 .sb-card-record { font-size: 12px; margin-left: 5px; }
+  .sb-card-v2 .sb-card-meta { font-size: 11px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sb-card-v2 .sb-card-pct { grid-area: pct; }
+  .sb-card-v2 .sb-card-bar { grid-area: bar; margin: 8px 0 6px; }
+  .sb-card-v2 .sb-card-score { grid-area: score; display: flex; justify-content: space-between; text-align: left; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sb-card-v2 .sb-score-mine, .sb-card-v2 .sb-score-theirs { font-family: inherit; font-size: 13.5px; color: var(--ink); }
+  .sb-card-v2.is-open { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy); }
+  .sb-card-v2.is-up { border-color: #16a34a; box-shadow: 0 0 0 2px rgba(22,163,74,.25); }
+  .sb-card-v2.is-down { border-color: #dc2626; box-shadow: 0 0 0 2px rgba(220,38,38,.22); }
+  @media (max-width: 900px) { .sb-card.sb-card-v2 { display: grid; } .sb-card-v2 .sb-card-score { order: 0; } }
   .lv-pct { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; letter-spacing: -.02em; transition: color .4s; }
   .lv-pct small { font-size: 13px; font-weight: 700; }
   .lv-pct.good { color: #15803d; } .lv-pct.bad { color: #b91c1c; } .lv-pct.even { color: var(--ink); }
@@ -3253,7 +3265,7 @@
   .lv-pop.for { background: #14532d; } .lv-pop.against { background: #7f1d1d; }
   .lv-live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ef4444; margin-right: 5px; vertical-align: middle; animation: lvPulse 1.6s infinite; }
   @keyframes lvPulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
-  @media (prefers-reduced-motion: reduce) { .lv-bar i, .lv-pop, .lv-delta, .lv-card { transition: none; } .lv-live { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .lv-bar i, .lv-pop, .lv-delta, .sb-card-v2 { transition: none; } .lv-live { animation: none; } }
 
   #aiConnectPanel { padding-bottom: 16px; }
   .ai-url-row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
@@ -6700,6 +6712,8 @@
         </div>
         </div>
 
+        <div class="sb-live-layout">
+        <div class="sb-live-main">
         <div class="sb-split">
         <div class="sb-split-list">
         <div class="sb-grid" id="sbGrid">
@@ -6907,6 +6921,20 @@
         <div class="sb-split-detail" id="sbDetail">
           <div class="sb-detail-empty">Pick a matchup on the left to open it here.</div>
         </div>
+        </div>
+        </div>
+      <aside class="gc-feed-col sb-feed-col" id="sbFeedCol">
+        <div class="gc-panel-head">
+          <span class="gc-panel-title">Play By Play</span>
+          <span class="ww-toggle-group" id="gcFeedFilter">
+            <span class="ww-toggle active" data-gc-feed="all">Every play</span>
+            <span class="ww-toggle" data-gc-feed="mine">Mine only</span>
+            <span class="ww-toggle" data-gc-feed="swings">Biggest swings</span>
+          </span>
+        </div>
+        <div class="gc-panel-sub" id="gcFeedSub">Newest first, every game at once.</div>
+        <div class="gc-feed" id="gcFeed"><div class="ld-loading">Loading plays&hellip;</div></div>
+      </aside>
         </div>
 
         <template id="sbLineupTemplate">
@@ -7192,29 +7220,9 @@
         <span class="week-menu" id="gcWeekMenu" hidden></span>
       </span>
       <span class="gc-rail-back" id="gcBackToLive" hidden>Back to this week</span>
-      <span class="ww-toggle-group lv-switch" id="lvSwitch">
-        <span class="ww-toggle active" data-lv="matchups">Your matchups</span>
-        <span class="ww-toggle" data-lv="games">NFL games</span>
-      </span>
     </div>
     <div class="gc-split">
-      <div class="lv-col" id="lvCol">
-        <div class="lv-summary" id="lvSummary"></div>
-        <div class="lv-grid" id="lvGrid"><div class="ld-loading">Loading your matchups&hellip;</div></div>
-      </div>
       <div class="gc-grid" id="gcGrid"><div class="ld-loading">Loading this week&rsquo;s games&hellip;</div></div>
-      <div class="gc-feed-col">
-        <div class="gc-panel-head">
-          <span class="gc-panel-title">Play By Play</span>
-          <span class="ww-toggle-group" id="gcFeedFilter">
-            <span class="ww-toggle active" data-gc-feed="all">Every play</span>
-            <span class="ww-toggle" data-gc-feed="mine">Mine only</span>
-            <span class="ww-toggle" data-gc-feed="swings">Biggest swings</span>
-          </span>
-        </div>
-        <div class="gc-panel-sub" id="gcFeedSub">Newest first, every game at once.</div>
-        <div class="gc-feed" id="gcFeed"><div class="ld-loading">Loading plays&hellip;</div></div>
-      </div>
     </div>
   </div>
 
@@ -22511,6 +22519,7 @@
         // picks up lineup changes, exactly as the live week does.
         q('scoreboardWeek', 'lineups', () => window.refreshScoreboardWeekOverride && window.refreshScoreboardWeekOverride());
         q('gamecast', 'gamecast', () => window.renderRealGameCast && window.renderRealGameCast());
+        q('gamecastFeed', 'lineups', () => window.renderRealGameCast && window.renderRealGameCast());
         q('trades', 'trades', () => window.renderRealTrades && window.renderRealTrades());
         q('waiver', 'waiver', () => window.renderRealWaiverWire && window.renderRealWaiverWire());
         q('draftRoom', 'draft', () => window.renderRealDraftRoom && window.renderRealDraftRoom());
@@ -31663,8 +31672,7 @@
       // Hidden tab: no fetches, no repaint. This one pulls an ESPN
       // summary per live game, which is the heaviest repeating job here.
       if (document.hidden) return;
-      const view = document.querySelector('[data-view="gamecast"]');
-      if (!view || !view.classList.contains('is-active')) return;
+      if (!gcOnScreen()) return;
       const tempo = (typeof deskTempo === 'function') ? deskTempo() : 'live';
       const wait = GC_REFRESH_MS[tempo] || 20000;
       if (Date.now() - gcLastRefresh < wait) return;
@@ -34108,6 +34116,14 @@
   // and never waits on anything else; the feed and an opened game's box
   // score fill in behind it. Nothing here re-renders a half that did not
   // change.
+  // The Press Box's data drives two pages now: its own NFL games, and the
+  // play-by-play column on The Slate.
+  function gcOnScreen() {
+    return ['gamecast', 'lineups'].some(v => {
+      const el = document.querySelector(`[data-view="${v}"]`);
+      return el && el.classList.contains('is-active');
+    });
+  }
   async function renderRealGameCast() {
     const __gcT0 = performance.now();
     const grid = document.getElementById('gcGrid');
@@ -34148,8 +34164,7 @@
     }
     gcRenderGrid(sorted, dict);
 
-    const view = document.querySelector('[data-view="gamecast"]');
-    if (!view || !view.classList.contains('is-active')) return;
+    if (!gcOnScreen()) return;
 
     const [statsMap, projMap, espnGameData] = await Promise.all([
       window.sleeperGetWeekStats ? window.sleeperGetWeekStats(season, week) : {},
@@ -34386,7 +34401,12 @@
     if (feed) {
       feed.addEventListener('click', (e) => {
         const tag = e.target.closest('[data-gc-open]');
-        if (tag) openGame(tag.dataset.gcOpen);
+        if (!tag) return;
+        openGame(tag.dataset.gcOpen);
+        // From The Slate, the game opens on the Press Box, where the box
+        // score and your leagues in it live.
+        const slate = document.querySelector('[data-view="lineups"]');
+        if (slate && slate.classList.contains('is-active') && typeof deskShow === 'function') deskShow('gamecast');
       });
     }
 
@@ -34411,7 +34431,7 @@
   // on its own; this just triggers an immediate render on click instead
   // of waiting up to 20s for the next tick.
   document.addEventListener('desk:view', (e) => {
-    if (e.detail === 'gamecast') renderRealGameCast();
+    if (e.detail === 'gamecast' || e.detail === 'lineups') renderRealGameCast();
   });
 
   window.__sleeperScheduleCache = window.__sleeperScheduleCache || {};
@@ -35095,17 +35115,25 @@
         };
       }
 
-      return `<div class="sb-card" data-sleeper-league-id="${entry.league.league_id}" data-order="${i}" data-name="${entry.league.name}" data-winpct="${winPctForSort}" data-score="${hasData ? headlineMine : -1}" data-livepts="${myMatchup ? myPts : -1}" data-close="${closeness}" data-liveplayers="${playClock.live}" data-leftplayers="${playClock.left}" data-playoff="${playoffOdds != null ? playoffOdds : -1}" data-wins="${myWins}"${sbWinTintStyle(winPctForSort)}>
+      // Compact: the win chance is the headline, the bar shows it, and the
+      // scores sit underneath (live first, projection beside it). Numbers
+      // that move between refreshes are animated by deskSlateAnimate.
+      const pctShown = winPctForSort >= 0 ? Math.round(winPctForSort) : null;
+      const pctTone = pctShown == null ? 'even' : pctShown >= 55 ? 'good' : pctShown <= 45 ? 'bad' : 'even';
+      return `<div class="sb-card sb-card-v2" data-sleeper-league-id="${entry.league.league_id}" data-order="${i}" data-name="${entry.league.name}" data-winpct="${winPctForSort}" data-score="${hasData ? headlineMine : -1}" data-livepts="${myMatchup ? myPts : -1}" data-close="${closeness}" data-liveplayers="${playClock.live}" data-leftplayers="${playClock.left}" data-playoff="${playoffOdds != null ? playoffOdds : -1}" data-wins="${myWins}">
           <div class="sb-card-logo" style="background:${color}">${sbLeagueLogoImgHtml(entry.league)}</div>
           <div class="sb-card-main">
             <div class="sb-card-name">${entry.league.name}${recordText ? `<span class="sb-card-record">${recordText}</span>` : ''}</div>
-            <div class="sb-card-meta">vs ${oppName}</div>
+            <div class="sb-card-meta">${playClock.live > 0 ? '<span class="lv-live"></span>' : ''}vs ${oppName}</div>
           </div>
-          <div class="sb-card-score"><span class="sb-score-mine">${hasData ? headlineMine.toFixed(1) : '&mdash;'}</span><span class="sb-score-vs">vs</span><span class="sb-score-theirs">${hasData ? headlineTheirs.toFixed(1) : '&mdash;'}</span>${liveScoreHtml}</div>
-          <div class="sb-badge ${badgeClass}">${badgeText}</div>
-          <div class="sb-chevron">&#9662;</div>
+          <div class="sb-card-pct lv-pct ${pctTone}" data-lv-pct>${pctShown == null ? '&mdash;' : `${pctShown}<small>%</small>`}</div>
+          <div class="sb-card-bar lv-bar"><i data-lv-bar style="width:${pctShown == null ? 50 : pctShown}%"></i></div>
+          <div class="sb-card-score"><span><b class="sb-score-mine">${myMatchup ? myPts.toFixed(1) : '&mdash;'}</b> <span class="sb-score-proj">${hasData ? 'proj ' + headlineMine.toFixed(1) : ''}</span></span><span><span class="sb-score-proj">${hasData ? 'proj ' + headlineTheirs.toFixed(1) : ''}</span> <b class="sb-score-theirs">${oppMatchup ? oppPts.toFixed(1) : '&mdash;'}</b></span></div>
+          <span class="lv-delta" data-lv-delta></span>
+          <div class="lv-pop" data-lv-pop></div>
         </div>`;
     }).join('');
+    if (!override && window.deskSlateAnimate) window.deskSlateAnimate(sbGrid);
 
     const ptsValue = document.getElementById('sbStatPtsValue');
     const ptsLabel = document.getElementById('sbStatPtsLabel');
@@ -42828,57 +42856,33 @@
   })();
 
 
-  // ---- Press Box: your matchups, live --------------------------------------
-  // The Press Box's left column can show your matchups instead of the NFL
-  // scoreboard: every league's live win chance, from the Slate's own cards
-  // (__sbLiveCards), redrawn as the play-by-play refreshes. When a number
-  // moves, it counts to the new value, the bar slides, the card glows green
-  // or red, and the play that moved it -- read off the same priced feed the
-  // right-hand column shows -- pops up on the card.
-  (function initLiveMatchups() {
-    const view = document.querySelector('[data-view="gamecast"]');
-    const grid = document.getElementById('lvGrid'), sum = document.getElementById('lvSummary');
-    if (!view || !grid) return;
-    const MODE_KEY = 'deskPressBoxLeft';
-    let mode = 'matchups';
-    try { mode = localStorage.getItem(MODE_KEY) || 'matchups'; } catch (e) {}
-    const setMode = (m) => {
-      mode = m;
-      try { localStorage.setItem(MODE_KEY, m); } catch (e) {}
-      view.classList.toggle('lv-mode-matchups', m === 'matchups');
-      document.querySelectorAll('#lvSwitch [data-lv]').forEach(t => t.classList.toggle('active', t.dataset.lv === m));
-      retitle();
-      if (m === 'matchups') tick();
-    };
-    function retitle() {
-      const t = view.querySelector('.gc-rail-title');
-      if (t) t.textContent = mode === 'matchups' ? 'Your Matchups' : 'NFL Scores';
-    }
-    retitle();
-    document.querySelectorAll('#lvSwitch [data-lv]').forEach(t => t.addEventListener('click', () => setMode(t.dataset.lv)));
-    view.classList.toggle('lv-mode-matchups', mode === 'matchups');
-    document.querySelectorAll('#lvSwitch [data-lv]').forEach(t => t.classList.toggle('active', t.dataset.lv === mode));
-
-    const shown = {};        // leagueId -> win % on screen
-    const announced = {};    // leagueId -> play key last popped
-    let order = null, lastSlate = 0, busy = false;
+  // ---- The Slate, live ------------------------------------------------------
+  // The Slate's cards are rebuilt on every refresh. This runs after each
+  // rebuild: a card whose win chance moved since the last one counts from
+  // the old number to the new, slides its bar, glows green or red, shows
+  // the change, and pops up the play that moved it -- the newest play in
+  // the play-by-play column (same priced feed) that touched that league.
+  (function initSlateLive() {
+    const shown = {};       // leagueId -> win % last on screen
+    const announced = {};   // leagueId -> play key last popped
+    const glowUntil = {};   // leagueId -> {cls, delta, until} so a glow survives a rebuild
+    const popUntil = {};    // leagueId -> {html, cls, until}
+    let lastSlate = 0, busy = false;
     const esc = (t) => sbFieldEsc(t == null ? '' : String(t));
     const reduced = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    // Counts the number on screen from one value to the next.
     function countTo(el, from, to) {
-      if (reduced() || from == null || from === to) { el.innerHTML = `${Math.round(to)}<small>%</small>`; return; }
+      if (reduced() || from == null || Math.round(from) === Math.round(to)) { el.innerHTML = `${Math.round(to)}<small>%</small>`; return; }
       const t0 = performance.now(), dur = 900;
       const step = (now) => {
         const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
         el.innerHTML = `${Math.round(from + (to - from) * e)}<small>%</small>`;
         if (k < 1) requestAnimationFrame(step);
       };
+      el.innerHTML = `${Math.round(from)}<small>%</small>`;
       requestAnimationFrame(step);
     }
-    const tone = (p) => p == null ? 'even' : p >= 55 ? 'good' : p <= 45 ? 'bad' : 'even';
 
-    // The newest play in the feed that touched this league, not yet shown.
     function latestPlayFor(leagueId) {
       const rows = window.__gcFeedRows || [];
       for (const row of rows) {
@@ -42891,103 +42895,62 @@
         const pl = (row.players || []).slice().sort((a, b) => Math.abs(b.fp || 0) - Math.abs(a.fp || 0))[0] || {};
         const p = dict[pl.id] || {};
         const full = p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || '';
-        const pts = imp.signedByLeague[leagueId];
-        return { key, id: pl.id, name: full, did: (pl.descs || []).join(' · ') || row.play.text || '', pts };
+        return { key, id: pl.id, name: full, did: (pl.descs || []).join(' · ') || row.play.text || '', pts: imp.signedByLeague[leagueId] };
       }
       return null;
     }
 
-    function cardHtml(c) {
-      const p = c.winPct;
-      return `<div class="lv-card" data-lv-league="${esc(c.leagueId)}" title="Open ${esc(c.name)} in The Slate">
-        <div class="lv-top">
-          <span class="lv-logo" style="background:${esc(c.color || '#334155')}">${c.logo || esc((c.name || '?')[0])}</span>
-          <span class="lv-name"><b>${esc(c.name)}</b><small>${c.live ? '<span class="lv-live"></span>' : ''}vs ${esc(c.oppName)}${c.record ? ' · ' + esc(c.record) : ''}</small></span>
-          <span class="lv-pct ${tone(p)}" data-lv-pct>${p == null ? '—' : Math.round(p) + '<small>%</small>'}</span>
-        </div>
-        <div class="lv-bar"><i data-lv-bar style="width:${p == null ? 50 : p}%"></i></div>
-        <div class="lv-score"><span><b data-lv-my>${c.myPts.toFixed(1)}</b> <span data-lv-myproj>${c.myProj != null ? 'proj ' + c.myProj.toFixed(1) : ''}</span></span>
-          <span><span data-lv-oppproj>${c.oppProj != null ? 'proj ' + c.oppProj.toFixed(1) : ''}</span> <b data-lv-opp>${c.oppPts.toFixed(1)}</b></span></div>
-        <span class="lv-delta" data-lv-delta></span>
-        <div class="lv-pop" data-lv-pop></div>
-      </div>`;
-    }
+    window.deskSlateAnimate = (grid) => {
+      if (!grid) return;
+      const now = Date.now();
+      grid.querySelectorAll('.sb-card-v2[data-sleeper-league-id]').forEach(card => {
+        const id = card.dataset.sleeperLeagueId;
+        const pct = Number(card.dataset.winpct);
+        if (!(pct >= 0)) return;
+        const prev = shown[id];
+        shown[id] = pct;
+        const pctEl = card.querySelector('[data-lv-pct]'), bar = card.querySelector('[data-lv-bar]');
+        const moved = prev != null && Math.round(prev) !== Math.round(pct);
+        if (moved) {
+          // Start from where it was, then move.
+          if (bar && !reduced()) { bar.style.transition = 'none'; bar.style.width = prev + '%'; void bar.offsetWidth; bar.style.transition = ''; requestAnimationFrame(() => { bar.style.width = pct + '%'; }); }
+          if (pctEl) countTo(pctEl, prev, pct);
+          const up = pct > prev;
+          glowUntil[id] = { cls: up ? 'is-up' : 'is-down', delta: `${up ? '+' : '−'}${Math.abs(Math.round(pct) - Math.round(prev))}%`, dcls: up ? 'up' : 'down', until: now + 4000 };
+          const play = latestPlayFor(id);
+          if (play) {
+            announced[id] = play.key;
+            const shot = play.id && typeof sbHeadshotUrl === 'function' ? sbHeadshotUrl(play.id) : '';
+            popUntil[id] = { cls: play.pts >= 0 ? 'for' : 'against', until: now + 7000,
+              html: `${shot ? `<img src="${shot}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="lv-pop-txt"><b>${esc(play.name)}</b><span>${esc(play.did)}</span></span><span class="lv-pop-pts">${play.pts >= 0 ? '+' : '−'}${Math.abs(play.pts).toFixed(1)}</span>` };
+          }
+        }
+        // A glow or pop-up that is still running carries over a rebuild.
+        const g = glowUntil[id];
+        if (g && g.until > now) {
+          card.classList.add(g.cls);
+          const d = card.querySelector('[data-lv-delta]');
+          if (d) { d.className = 'lv-delta ' + g.dcls; d.textContent = g.delta; requestAnimationFrame(() => d.classList.add('show')); setTimeout(() => d.classList.remove('show'), g.until - now); }
+          setTimeout(() => card.classList.remove(g.cls), g.until - now);
+        }
+        const pp = popUntil[id];
+        if (pp && pp.until > now) {
+          const pop = card.querySelector('[data-lv-pop]');
+          if (pop) { pop.className = 'lv-pop ' + pp.cls; pop.innerHTML = pp.html; requestAnimationFrame(() => pop.classList.add('show')); setTimeout(() => pop.classList.remove('show'), pp.until - now); }
+        }
+      });
+    };
 
-    function update(card, c) {
-      const id = c.leagueId, prev = shown[id], now = c.winPct;
-      const pctEl = card.querySelector('[data-lv-pct]');
-      card.querySelector('[data-lv-bar]').style.width = (now == null ? 50 : now) + '%';
-      card.querySelector('[data-lv-my]').textContent = c.myPts.toFixed(1);
-      card.querySelector('[data-lv-opp]').textContent = c.oppPts.toFixed(1);
-      card.querySelector('[data-lv-myproj]').textContent = c.myProj != null ? 'proj ' + c.myProj.toFixed(1) : '';
-      card.querySelector('[data-lv-oppproj]').textContent = c.oppProj != null ? 'proj ' + c.oppProj.toFixed(1) : '';
-      pctEl.className = 'lv-pct ' + tone(now);
-      if (now == null) { pctEl.textContent = '—'; return; }
-      const moved = prev != null && Math.round(prev) !== Math.round(now);
-      countTo(pctEl, prev, now);
-      shown[id] = now;
-      if (!moved) return;
-      const up = now > prev;
-      card.classList.remove('is-up', 'is-down'); void card.offsetWidth;
-      card.classList.add(up ? 'is-up' : 'is-down');
-      const d = card.querySelector('[data-lv-delta]');
-      d.className = 'lv-delta ' + (up ? 'up' : 'down');
-      d.textContent = `${up ? '+' : '−'}${Math.abs(Math.round(now) - Math.round(prev))}%`;
-      requestAnimationFrame(() => d.classList.add('show'));
-      const play = latestPlayFor(id);
-      if (play) {
-        announced[id] = play.key;
-        const pop = card.querySelector('[data-lv-pop]');
-        const shot = play.id && typeof sbHeadshotUrl === 'function' ? sbHeadshotUrl(play.id) : '';
-        pop.className = 'lv-pop ' + (play.pts >= 0 ? 'for' : 'against');
-        pop.innerHTML = `${shot ? `<img src="${shot}" alt="" onerror="this.style.visibility='hidden'">` : ''}
-          <span class="lv-pop-txt"><b>${esc(play.name)}</b><span>${esc(play.did)}</span></span>
-          <span class="lv-pop-pts">${play.pts >= 0 ? '+' : '−'}${Math.abs(play.pts).toFixed(1)}</span>`;
-        requestAnimationFrame(() => pop.classList.add('show'));
-        clearTimeout(pop.__t); pop.__t = setTimeout(() => pop.classList.remove('show'), 7000);
-      }
-      clearTimeout(card.__t);
-      card.__t = setTimeout(() => { card.classList.remove('is-up', 'is-down'); d.classList.remove('show'); }, 4000);
-    }
-
-    function draw() {
-      const cards = Object.values(window.__sbLiveCards || {})
-        .filter(c => (window.sleeperLeagueData || {})[c.leagueId]);
-      if (!cards.length) { grid.innerHTML = '<div class="gc-empty">Your matchups show here once your leagues have loaded.</div>'; sum.innerHTML = ''; return; }
-      // Order set once, closest games first, then held: cards jumping
-      // around mid-play would make the animation impossible to follow.
-      if (!order || cards.some(c => !order.includes(c.leagueId))) {
-        order = cards.slice().sort((a, b) => Math.abs((a.winPct ?? 50) - 50) - Math.abs((b.winPct ?? 50) - 50)).map(c => c.leagueId);
-        grid.innerHTML = order.map(id => cardHtml(cards.find(c => c.leagueId === id))).join('');
-        grid.querySelectorAll('[data-lv-league]').forEach(el => el.addEventListener('click', () => {
-          if (typeof deskShow === 'function') deskShow('lineups');
-        }));
-        cards.forEach(c => { shown[c.leagueId] = c.winPct; });
-      } else {
-        cards.forEach(c => { const el = grid.querySelector(`[data-lv-league="${CSS.escape(c.leagueId)}"]`); if (el) update(el, c); });
-      }
-      const ps = cards.filter(c => c.winPct != null).map(c => c.winPct / 100);
-      const exp = ps.reduce((a, b) => a + b, 0);
-      const leading = cards.filter(c => c.myPts > c.oppPts).length, live = cards.filter(c => c.live > 0).length;
-      sum.innerHTML = `<div class="lv-sum"><b>${exp.toFixed(2)}</b><span>Projected wins</span></div>
-        <div class="lv-sum"><b>${ps.filter(p => p > 0.5).length}-${ps.filter(p => p < 0.5).length}</b><span>Favored in</span></div>
-        <div class="lv-sum"><b>${leading}</b><span>Leading now</span></div>
-        <div class="lv-sum"><b>${live}</b><span>Live now</span></div>`;
-    }
-
-    // Asks the Slate for fresh cards at most every 15 seconds, then draws.
-    async function tick() {
-      if (mode !== 'matchups' || busy) { if (mode === 'matchups') draw(); return; }
-      if (window.renderRealScoreboard && Date.now() - lastSlate > 15000) {
-        busy = true; lastSlate = Date.now();
-        try { await window.renderRealScoreboard(); } catch (e) {}
-        busy = false;
-      }
-      draw();
-    }
-    window.deskLiveTick = () => { tick(); };
-    // First paint when the page opens, before the feed's first refresh.
-    document.addEventListener('desk:view', (e) => { if (e.detail === 'gamecast') { lastSlate = 0; tick(); } });
+    // New plays arrived in the feed: redraw the Slate (at most every 15
+    // seconds) so its numbers, and their animations, follow the plays.
+    window.deskLiveTick = async () => {
+      const slate = document.querySelector('[data-view="lineups"]');
+      if (!slate || !slate.classList.contains('is-active') || busy) return;
+      if (!window.renderRealScoreboard || Date.now() - lastSlate < 15000) return;
+      busy = true; lastSlate = Date.now();
+      try { await window.renderRealScoreboard(); } catch (e) {}
+      busy = false;
+    };
   })();
 
   // ---- Connect your AI (Settings) ----------------------------------------
