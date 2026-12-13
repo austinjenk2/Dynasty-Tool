@@ -3279,6 +3279,20 @@
   .sbl-chip img, .lv-chip img { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; background: rgba(255,255,255,.15); }
   .sbl-chip.for, .lv-chip.for { background: #166534; } .sbl-chip.against, .lv-chip.against { background: #991b1b; }
   .sbl-chip i, .lv-chip i { font-style: normal; font-weight: 800; }
+  .sbl-field { height: 30px !important; margin: 8px 0 5px !important; background: #dfeee2 !important; border-radius: 6px !important; }
+  .sbl-ez { width: 58px !important; display: flex; align-items: center; justify-content: center; gap: 3px; height: 100%; background: #c7dfcc; }
+  .sbl-ez:first-child { border-radius: 6px 0 0 6px; } .sbl-ez:last-child { border-radius: 0 6px 6px 0; }
+  .sbl-ez img { width: 16px; height: 16px; object-fit: contain; }
+  .sbl-ez.is-pos { background: #fde7c2; }
+  .sbl-mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: #a8c9b0; }
+  .sbl-mk { position: absolute; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 1px; z-index: 2; }
+  .sbl-mk-logo { position: relative; width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 2px solid #d97706; display: flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 800; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+  .sbl-mk-logo img { width: 17px; height: 17px; object-fit: contain; }
+  .sbl-fb { position: absolute; right: -5px; bottom: -4px; width: 11px; height: 7px; border-radius: 50%; background: #8b4513; border: 1px solid #fff; }
+  .sbl-fb::after { content: ''; position: absolute; left: 3px; right: 3px; top: 2.5px; height: 1px; background: #fff; }
+  .sbl-arw { font-style: normal; font-size: 13px; color: #d97706; line-height: 1; }
+  .sbl-ltg { width: 2px !important; background: #2563eb !important; opacity: 1 !important; top: 0 !important; bottom: 0 !important; }
+  .sbl-drive { background: rgba(217,119,6,.22) !important; }
   @keyframes sblIn { from { transform: translateY(6px) scale(.9); opacity: 0; } to { transform: none; opacity: 1; } }
   .lv-pop.multi, .lv-pop.multi.for, .lv-pop.multi.against { flex-direction: column; align-items: flex-start; gap: 5px; background: transparent; box-shadow: none; padding: 0; }
   .lv-pop .lv-pop-play { font-size: 11px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -33947,6 +33961,14 @@
       // matchup's margin is moved by the whole slate, so winding it back
       // one game at a time was only ever unwinding part of the afternoon.
       if (needAccum) toPrice.push({ game, dayRows });
+      // Sleeper's stat lines carry bonus_rec_te for a tight end's catches,
+      // which is what a TE premium league scores; a line built from the
+      // plays did not, so a tight end lost his premium the moment the
+      // plays took over from Sleeper's stats.
+      if (needAccum) Object.keys(gameStats).forEach(pid => {
+        const st = gameStats[pid];
+        if ((dict[pid] || {}).position === 'TE' && st.rec) st.bonus_rec_te = st.rec;
+      });
       if (needAccum) window.__gcPbpAccum[pbpKey] = { count: plays.length, stats: gameStats, dayRows, plays };
       pbpStats[game.eventId] = gameStats;
     });
@@ -44301,6 +44323,7 @@
       }
       return null;
     }
+    const ezLogo = (t) => typeof sbTeamLogoUrl === 'function' ? `<img src="${sbTeamLogoUrl(t)}" alt="" onerror="this.remove()"><span>${esc(t)}</span>` : esc(t);
     function liveRow(g, lastText, now) {
       const awayHas = g.possession && g.possession === g.away.id, homeHas = g.possession && g.possession === g.home.id;
       const dot = '<span class="sbl-pos">&#9679;</span>';
@@ -44311,12 +44334,16 @@
         const dir = awayHas ? 1 : -1;
         const ltg = g.distance ? Math.max(0, Math.min(100, spot + dir * g.distance)) : null;
         const a = Math.min(spot, ltg != null ? ltg : spot), b = Math.max(spot, ltg != null ? ltg : spot);
-        field = `<span class="sbl-drive" style="left:${a}%;width:${b - a}%"></span><span class="sbl-ball ${dir > 0 ? 'r' : 'l'}" style="left:${spot}%"></span>${ltg != null ? `<span class="sbl-ltg" style="left:${ltg}%"></span>` : ''}`;
+        const off = awayHas ? g.away.abbr : g.home.abbr;
+        const lg = typeof sbTeamLogoUrl === 'function' ? sbTeamLogoUrl(off) : '';
+        // The team with the ball sits on the spot, its logo with a football
+        // on it, and an arrow on the side it is driving toward.
+        field = `<span class="sbl-drive" style="left:${a}%;width:${b - a}%"></span>${ltg != null ? `<span class="sbl-ltg" style="left:${ltg}%" title="Line to gain"></span>` : ''}<span class="sbl-mk ${dir > 0 ? 'r' : 'l'}" style="left:${spot}%" title="${esc(off)} ball, ${esc(g.downDistance || '')}">${dir < 0 ? '<i class="sbl-arw">&#9664;</i>' : ''}<span class="sbl-mk-logo">${lg ? `<img src="${lg}" alt="${esc(off)}" onerror="this.insertAdjacentText('afterend','${esc(off)}');this.remove()">` : esc(off)}<b class="sbl-fb"></b></span>${dir > 0 ? '<i class="sbl-arw">&#9654;</i>' : ''}</span>`;
       }
       const fl = liveFlash[g.eventId], flashing = fl && fl.until > now;
       return `<div class="sbl-row${g.isRedZone ? ' sbl-rz' : ''}${flashing ? ' is-flash' : ''}" data-sbl-event="${esc(g.eventId)}">
         <div class="sbl-top"><span class="sbl-tm">${esc(g.away.abbr)}</span>${awayHas ? dot : ''}<span class="sbl-sc">${g.away.score != null ? g.away.score : ''}</span><span class="sbl-tm">${esc(g.home.abbr)}</span>${homeHas ? dot : ''}<span class="sbl-sc">${g.home.score != null ? g.home.score : ''}</span><span class="sbl-clk">${esc(clock)}</span><span class="sbl-dd">${esc(g.downDistance || '')}</span></div>
-        <div class="sbl-field"><span class="sbl-ez${awayHas ? ' is-pos' : ''}">${esc(g.away.abbr)}</span><span class="sbl-yds">${field}</span><span class="sbl-ez${homeHas ? ' is-pos' : ''}">${esc(g.home.abbr)}</span></div>
+        <div class="sbl-field"><span class="sbl-ez${awayHas ? ' is-pos' : ''}">${ezLogo(g.away.abbr)}</span><span class="sbl-yds"><i class="sbl-mid"></i>${field}</span><span class="sbl-ez${homeHas ? ' is-pos' : ''}">${ezLogo(g.home.abbr)}</span></div>
         <div class="sbl-last"><b>${esc(clock)}</b>${esc(lastText || g.lastPlay || '')}</div>
         ${flashing ? `<div class="sbl-chips">${fl.html}</div>` : ''}
       </div>`;
