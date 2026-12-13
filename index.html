@@ -44114,16 +44114,41 @@
         requestAnimationFrame(() => { fitQueued = false; window.deskSlateFit(sbGridEl); if (window.deskPlacePbp) window.deskPlacePbp(); });
       }).observe(sbGridEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }
+    const pending = {};    // leagueId -> {pct, base, until}: a play's swing ahead of the refresh
+    const rendered = {};   // leagueId -> win % the last refresh computed
+    function paint(card, id, from, to, now) {
+      const pctEl = card.querySelector('[data-lv-pct]'), bar = card.querySelector('[data-lv-bar]');
+      if (bar && !reduced()) { bar.style.transition = 'none'; bar.style.width = from + '%'; void bar.offsetWidth; bar.style.transition = ''; requestAnimationFrame(() => { bar.style.width = to + '%'; }); }
+      else if (bar) bar.style.width = to + '%';
+      if (pctEl) countTo(pctEl, from, to);
+      if (Math.round(from) === Math.round(to)) return;
+      const up = to > from;
+      glowUntil[id] = { cls: up ? 'is-up' : 'is-down', delta: `${up ? '+' : '−'}${Math.abs(Math.round(to) - Math.round(from))}%`, dcls: up ? 'up' : 'down', until: now + 4000 };
+      const g = glowUntil[id];
+      card.classList.add(g.cls);
+      const d = card.querySelector('[data-lv-delta]');
+      if (d) { d.className = 'lv-delta ' + g.dcls; d.textContent = g.delta; requestAnimationFrame(() => d.classList.add('show')); setTimeout(() => d.classList.remove('show'), 4000); }
+      setTimeout(() => card.classList.remove(g.cls), 4000);
+    }
     window.deskSlateAnimate = (grid) => {
       if (!grid) return;
       const now = Date.now();
       grid.querySelectorAll('.sb-card-v2[data-sleeper-league-id]').forEach(card => {
         const id = card.dataset.sleeperLeagueId;
-        const pct = Number(card.dataset.winpct);
+        let pct = Number(card.dataset.winpct);
         if (!(pct >= 0)) return;
+        const fresh = pct;
+        // A refresh that still shows the number from before the play has
+        // not caught up yet: keep showing the play's number. One that has
+        // moved has the play in it, and takes over.
+        const ov = pending[id];
+        if (ov && ov.until > now && rendered[id] != null && Math.abs(fresh - ov.base) < 0.5) pct = ov.pct;
+        else delete pending[id];
+        rendered[id] = fresh;
         const prev = shown[id];
         shown[id] = pct;
         const pctEl = card.querySelector('[data-lv-pct]'), bar = card.querySelector('[data-lv-bar]');
+        if (pct !== fresh) { if (pctEl) pctEl.innerHTML = `${Math.round(pct)}<small>%</small>`; if (bar) bar.style.width = pct + '%'; }
         const moved = prev != null && Math.round(prev) !== Math.round(pct);
         if (moved) {
           // Start from where it was, then move.
@@ -44173,7 +44198,7 @@
         imp.forEach(i => {
           if (!i.pts) return;
           const signed = i.onMySide ? i.pts : -i.pts;
-          (byLeague[i.leagueId] = byLeague[i.leagueId] || []).push({ id: pl.id, pts: signed });
+          (byLeague[i.leagueId] = byLeague[i.leagueId] || []).push({ id: pl.id, pts: signed, swing: Number(i.swing) || 0 });
           // In the game row: one chip per player, his points as you feel
           // them across every league (for minus against).
           byPlayer[pl.id] = (byPlayer[pl.id] || 0) + signed;
@@ -44224,6 +44249,18 @@
           popUntil[lid] = { cls: 'multi ' + (net >= 0 ? 'for' : 'against'), until: now + 8000,
             title: text, html: `<span class="lv-pop-chips">${parts.map(x => chip('', x.id, x.pts, 'lv-chip')).join('')}</span>` };
           popCard(lid, now);
+          // The win % moves with the pop-up rather than a minute later when
+          // the scores next refresh: the play's own swing, from the margin
+          // as it stood before it, is added now and held until a refresh
+          // brings a number of its own.
+          const swing = parts.reduce((a, x) => a + x.swing, 0);
+          if (shown[lid] != null && Math.abs(swing) >= 0.05) {
+            const from = shown[lid], to = Math.max(0.5, Math.min(99.5, from + swing));
+            const prevOv = pending[lid];
+            pending[lid] = { pct: to, base: prevOv && prevOv.until > now ? prevOv.base : rendered[lid], until: now + 240000 };
+            shown[lid] = to;
+            document.querySelectorAll(`#sbGrid .sb-card-v2[data-sleeper-league-id="${lid}"]`).forEach(card => paint(card, lid, from, to, now));
+          }
         });
         const ids = Object.keys(byPlayer);
         if (ids.length && r.game) liveFlash[r.game.eventId] = { until: now + 8000, html: ids.map(id => chip('', id, byPlayer[id], 'sbl-chip')).join('') };
