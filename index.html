@@ -5567,6 +5567,15 @@
   .pm-prop { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--surface-2, rgba(0,0,0,.05)); color: var(--muted); }
   .pm-prop b { color: var(--ink); font-weight: 600; margin-right: 3px; }
   .rc-wrap { margin-bottom: 18px; }
+  .rb-tabs { margin: 6px 0 14px; }
+  .sr-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; font-size: 15px; }
+  .sr-h { font-family: 'Source Serif 4', serif; font-size: 18px; margin: 18px 0 4px; }
+  .sr-trades { list-style: none; padding-left: 0; }
+  .sr-trades li { padding: 5px 0; border-bottom: 1px solid var(--border-soft, var(--border)); }
+  .sr-tr-top { display: flex; align-items: baseline; gap: 4px; font-size: 13px; }
+  .sr-tr-top .cc-num { margin-left: auto; font-weight: 700; }
+  .sr-tr-sides { font-size: 12px; color: var(--muted); line-height: 1.4; }
+  .sr-wrap { padding: 14px 16px; }
   .sr-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px 0 14px; font-variant-numeric: tabular-nums; }
   .sr-table th { text-align: left; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); padding: 6px 8px; border-bottom: 1px solid var(--border); }
   .sr-table td { padding: 6px 8px; border-bottom: 1px solid var(--border-soft, var(--border)); }
@@ -13310,8 +13319,13 @@
         <span class="week-menu" id="rbYearMenu" hidden></span>
       </span>
     </div>
-    <div id="rbSeason"></div>
-    <div id="rbRecap"></div>
+    <div class="pp-tabs rb-tabs" id="rbTabs">
+      <span class="pp-tab is-active" data-rb-tab="standings">Standings</span>
+      <span class="pp-tab" data-rb-tab="season">Season Recap</span>
+      <span class="pp-tab" data-rb-tab="weekly">Weekly Recap</span>
+    </div>
+    <div id="rbSeason" hidden></div>
+    <div id="rbRecap" hidden></div>
     <div id="rbBody"><div class="rb-empty">Connect your Sleeper account to see your results.</div></div>
   </div>
   <div data-view="builder">
@@ -30039,7 +30053,7 @@
     if (run === ppPickModelRun && window.__ppScenRender) window.__ppScenRender();
     if (run === ppPickModelRun && window.deskDrawTiers) window.deskDrawTiers();
     if (run === ppPickModelRun && window.deskSlateSwings) window.deskSlateSwings();
-    if (run === ppPickModelRun && window.renderSeasonReview && document.querySelector('[data-view="records"].is-active')) window.renderSeasonReview();
+    if (run === ppPickModelRun && window.renderSeasonReview && document.querySelector('[data-view="records"].is-active') && !document.getElementById('rbSeason').hidden) window.renderSeasonReview();
     if (run === ppPickModelRun && window.deskOddsSnapshot) window.deskOddsSnapshot();
     if (run === ppPickModelRun && window.deskRecapPopup) setTimeout(() => window.deskRecapPopup(), 1500);
   }
@@ -42930,7 +42944,7 @@
         if (!b && ev.target !== pop) return;
         try { localStorage.setItem(SEEN, String(wk)); } catch (e) {}
         pop.remove();
-        if (b && b.dataset.rc === 'open' && window.goToSection) window.goToSection('records');
+        if (b && b.dataset.rc === 'open' && window.goToSection) { window.goToSection('records'); if (window.deskRecordTab) window.deskRecordTab('weekly'); }
       });
     }
     window.deskRecapPopup = maybePopup;
@@ -42952,7 +42966,10 @@
     const ord = (n) => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
     const hs = (id) => typeof sbHeadshotUrl === 'function' && id ? `<img class="rc-hs" src="${sbHeadshotUrl(id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '';
     const pName = (dict, id) => { const p = dict[id]; return p ? (p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || id) : id; };
-    let open = true, token = 0;
+    const sgn = (x, d) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d == null ? 1 : d);
+    const MODE_KEY = 'deskSeasonReviewMode';
+    let mode = (() => { try { return localStorage.getItem(MODE_KEY) === 'all' ? 'all' : 'contending'; } catch (e) { return 'contending'; } })();
+    let token = 0, cache = null;
 
     function optimal(e, m, dict) {
       const slots = (e.league.roster_positions || []).filter(x => x !== 'BN' && x !== 'IR' && x !== 'TAXI');
@@ -42996,34 +43013,41 @@
       return { label: 'Still alive', cls: 'is-live' };
     }
 
-    async function render() {
-      const my = ++token;
+    // Everything one league contributes, gathered once; the contending /
+    // all switch then only re-adds it.
+    async function gather() {
       const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster);
-      if (!entries.length) { box.innerHTML = ''; return; }
+      if (!entries.length) return null;
       const live = Number(window.__sleeperLiveWeek) || Number(entries[0].week) || 1;
       const season = entries[0].league.season;
       const liveFinal = !!(window.__ppLiveWeekFinal && window.__ppLiveWeekFinal[season + '_' + live]);
       const lastWeek = liveFinal ? live : live - 1;
-      if (lastWeek < 1) { box.innerHTML = ''; return; }
+      if (lastWeek < 1) return null;
       const dict = window.sleeperGetPlayerDict ? await window.sleeperGetPlayerDict().catch(() => ({})) : {};
       const rebuild = window.deskRebuildingSet ? window.deskRebuildingSet() : new Set();
-
-      const forP = {}, agP = {};
-      const addP = (map, id, pts, lg) => { const o = map[id] || (map[id] = { id, pts: 0, leagues: new Set() }); o.pts += pts; o.leagues.add(lg); };
+      const projs = {};
+      await Promise.all(Array.from({ length: lastWeek }, (_, i) => i + 1).map(async wk => {
+        projs[wk] = window.sleeperGetWeekProjections ? await window.sleeperGetWeekProjections(season, wk).catch(() => null) : null;
+      }));
+      const seasonStart = Date.UTC(Number(season), 8, 1, 12);
+      const hasHist = typeof ppHasHistoricalValues === 'function' && ppHasHistoricalValues(seasonStart);
       const leagues = await Promise.all(entries.map(async (e) => {
         const start = (e.league.settings && e.league.settings.playoff_week_start) || 15;
         const me = e.roster.roster_id;
-        const L = { e, w: 0, l: 0, t: 0, apW: 0, apL: 0, pf: 0, opt: 0, best: null, worst: null, close: [0, 0], weeks: 0, contending: !rebuild.has(e.league.name) };
-        const pfBy = {};
-        for (let wk = 1; wk <= Math.min(lastWeek, start - 1); wk++) {
+        const L = { e, w: 0, l: 0, t: 0, apW: 0, apL: 0, pf: 0, opt: 0, best: null, worst: null, close: [0, 0], contending: !rebuild.has(e.league.name), forP: {}, agP: {}, trades: [], movers: {} };
+        const add = (map, id, pts, proj) => { const o = map[id] || (map[id] = { id, pts: 0, over: 0, n: 0 }); o.pts += pts; if (proj != null) { o.over += pts - proj; o.n++; } };
+        const pfBy = {}, byWeek = {};
+        for (let wk = 1; wk <= lastWeek; wk++) {
           const ms = await sleeperGetWeekMatchups(e.league.league_id, wk).catch(() => []);
+          byWeek[wk] = ms || [];
+          if (wk >= start) continue;
           (ms || []).forEach(m => { pfBy[m.roster_id] = (pfBy[m.roster_id] || 0) + (Number(m.points) || 0); });
           const mine = (ms || []).find(m => m.roster_id === me);
           if (!mine || mine.matchup_id == null) continue;
           const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
           const pts = Number(mine.points) || 0, op = opp ? Number(opp.points) || 0 : null;
           if (!pts && !op) continue;
-          L.weeks++; L.pf += pts; L.opt += Math.max(pts, optimal(e, mine, dict));
+          L.pf += pts; L.opt += Math.max(pts, optimal(e, mine, dict));
           if (op != null) {
             if (pts > op) L.w++; else if (pts < op) L.l++; else L.t++;
             if (Math.abs(pts - op) < 5) L.close[pts > op ? 0 : 1]++;
@@ -43032,8 +43056,10 @@
           L.apW += all.filter(x => x < pts).length; L.apL += all.filter(x => x > pts).length;
           if (!L.best || pts > L.best.pts) L.best = { pts, wk };
           if (!L.worst || pts < L.worst.pts) L.worst = { pts, wk };
-          (mine.starters || []).forEach(id => { const a = mine.players_points && mine.players_points[id]; if (id && id !== '0' && a != null) addP(forP, id, Number(a), e.league.name); });
-          if (opp) (opp.starters || []).forEach(id => { const a = opp.players_points && opp.players_points[id]; if (id && id !== '0' && a != null) addP(agP, id, Number(a), e.league.name); });
+          const projOf = (id) => { try { const v = projs[wk] ? sbProjectionFor(id, projs[wk], e.league) : null; return Number.isFinite(Number(v)) ? Number(v) : null; } catch (err) { return null; } };
+          const side = (m, map) => (m.starters || []).forEach(id => { const a = m.players_points && m.players_points[id]; if (id && id !== '0' && a != null) add(map, id, Number(a), projOf(id)); });
+          side(mine, L.forP);
+          if (opp) side(opp, L.agP);
         }
         const pfs = Object.values(pfBy).sort((a, b) => b - a);
         L.pfRank = 1 + pfs.filter(x => x > L.pf + 0.001).length; L.teams = pfs.length;
@@ -43042,10 +43068,62 @@
         L.luck = (L.w + L.t / 2) - L.expW;
         L.finish = await finishOf(e, lastWeek);
         L.pay = L.finish.champ && window.deskTitlePayout ? window.deskTitlePayout(e.league.league_id) : null;
+
+        // Trades this season: value now, value then, and the points each
+        // side has scored since.
+        const dyn = typeof sbLeagueIsDynasty === 'function' ? sbLeagueIsDynasty(e.league) : true;
+        const startedPts = (pid, wk, rosterFilter) => {
+          const ms = byWeek[wk] || [];
+          let s = 0;
+          ms.forEach(m => { if ((rosterFilter == null || m.roster_id === rosterFilter) && (m.starters || []).includes(pid)) s += Number((m.players_points || {})[pid]) || 0; });
+          return s;
+        };
+        (e.trades || []).forEach(t => {
+          const ts = sbTradeCompletedAt(t), wk0 = Number(t.leg) || 0;
+          const hasThen = typeof ppHasHistoricalValues === 'function' && ppHasHistoricalValues(ts);
+          const got = [], gave = [];
+          Object.entries(t.adds || {}).forEach(([pid, rid]) => { if (rid === me) got.push(pid); });
+          Object.entries(t.drops || {}).forEach(([pid, rid]) => { if (rid === me) gave.push(pid); });
+          let now = 0, then = 0;
+          got.forEach(pid => { now += ppValueForPlayerId(pid, dict) || 0; then += hasThen ? (ppValueForPlayerIdAt(pid, dict, ts) || 0) : 0; });
+          gave.forEach(pid => { now -= ppValueForPlayerId(pid, dict) || 0; then -= hasThen ? (ppValueForPlayerIdAt(pid, dict, ts) || 0) : 0; });
+          const picks = { got: 0, gave: 0 };
+          (t.draft_picks || []).forEach(pk => {
+            const side = pk.owner_id === me ? 'got' : pk.previous_owner_id === me ? 'gave' : null;
+            if (!side) return;
+            picks[side]++;
+            const v = ppPickValueResolved(null, pk.round, dict, e, pk) || 0;
+            now += side === 'got' ? v : -v; then += side === 'got' ? v : -v;
+          });
+          let ptsFor = 0, ptsGave = 0;
+          for (let wk = wk0 + 1; wk <= lastWeek; wk++) {
+            got.forEach(pid => { ptsFor += startedPts(pid, wk, me); });
+            gave.forEach(pid => { ptsGave += startedPts(pid, wk, null); });
+          }
+          L.trades.push({ e, t, got, gave, picks, now, then: hasThen ? then : null, ptsFor, ptsGave, net: ptsFor - ptsGave, dyn, wk0 });
+        });
+
+        // Value gained or lost by everyone on the roster, from the later of
+        // the season's start or the day he arrived by trade.
+        if (dyn && hasHist) {
+          const arrived = {};
+          (e.trades || []).forEach(t => Object.entries(t.adds || {}).forEach(([pid, rid]) => { if (rid === me) arrived[pid] = Math.max(arrived[pid] || 0, sbTradeCompletedAt(t)); }));
+          (e.roster.players || []).forEach(pid => {
+            if (!pid || pid === '0') return;
+            const ts = Math.max(seasonStart, arrived[pid] || 0);
+            const a = ppValueForPlayerIdAt(pid, dict, ts), b = ppValueForPlayerId(pid, dict);
+            if (a == null || b == null) return;
+            L.movers[pid] = { d: b - a, since: arrived[pid] ? 'trade' : 'start' };
+          });
+        }
         return L;
       }));
-      if (my !== token) return;
+      return { leagues, dict, season, lastWeek };
+    }
 
+    function draw(data) {
+      const { dict, season, lastWeek } = data;
+      const leagues = data.leagues.filter(L => mode === 'all' || L.contending);
       const sum = (k) => leagues.reduce((a, L) => a + (L[k] || 0), 0);
       const titles = leagues.filter(L => L.finish.champ), finals = leagues.filter(L => L.finish.cls === 'is-final' || L.finish.champ);
       const inPO = leagues.filter(L => !L.finish.pre && L.finish.label !== 'Missed playoffs');
@@ -43056,52 +43134,132 @@
       const byLuck = leagues.filter(L => L.w + L.l).slice().sort((a, b) => b.luck - a.luck);
       const bestWk = leagues.filter(L => L.best).sort((a, b) => b.best.pts - a.best.pts)[0];
       const bench = leagues.slice().sort((a, b) => (b.opt - b.pf) - (a.opt - a.pf))[0];
-      const top = (map) => Object.values(map).sort((a, b) => b.pts - a.pts).slice(0, 5);
-      const plist = (arr) => `<ol class="rc-list rc-plist">${arr.map(o => `<li>${hs(o.id)}${esc(pName(dict, o.id))} <span class="cc-dim">&nbsp;${o.leagues.size} league${o.leagues.size === 1 ? '' : 's'}</span><span class="cc-num">${o.pts.toFixed(0)}</span></li>`).join('')}</ol>`;
+      const merge = (k) => {
+        const out = {};
+        leagues.forEach(L => Object.values(L[k]).forEach(o => {
+          const m = out[o.id] || (out[o.id] = { id: o.id, pts: 0, over: 0, n: 0, lg: 0 });
+          m.pts += o.pts; m.over += o.over; m.n += o.n; m.lg++;
+        }));
+        return Object.values(out);
+      };
+      const forP = merge('forP'), agP = merge('agP');
+      const topBy = (arr, k, hi) => arr.filter(o => k !== 'over' || o.n).sort((a, b) => hi ? b[k] - a[k] : a[k] - b[k]).slice(0, 5);
+      const plist = (arr, k) => arr.length ? `<ol class="rc-list rc-plist">${arr.map(o => `<li>${hs(o.id)}${esc(pName(dict, o.id))} <span class="cc-dim">&nbsp;${o.lg} league${o.lg === 1 ? '' : 's'}</span><span class="cc-num">${k === 'over' ? sgn(o.over, 0) : o.pts.toFixed(0)}</span></li>`).join('')}</ol>` : '<p class="rc-line">Nothing yet.</p>';
       const tone = (a, b) => a > b ? ' rc-win' : a < b ? ' rc-loss' : '';
       const W = sum('w'), Lo = sum('l'), T = sum('t');
       const rows = leagues.slice().sort((a, b) => {
-        const rank = (L) => L.finish.champ ? 0 : L.finish.cls === 'is-final' ? 1 : L.finish.cls === 'is-live' ? 2 : L.finish.label === 'Missed playoffs' ? 9 : 5;
+        const rank = (L) => L.finish.champ ? 0 : L.finish.cls === 'is-final' ? 1 : L.finish.cls === 'is-live' ? 2 : /Missed|Out/.test(L.finish.label) ? 9 : 5;
         return rank(a) - rank(b) || (b.w - b.l) - (a.w - a.l);
       });
 
-      box.innerHTML = `
-        <section class="cc-league rc-wrap">
-          <div class="cc-league-head"><h2>Season in review <span class="cc-dim" style="font-size:13px;font-weight:500">${season}, through week ${lastWeek}</span></h2>
-            <span><button type="button" class="rc-toggle" data-sr-toggle>${open ? 'Hide' : 'Show'}</button></span></div>
-          <div class="cc-group"${open ? '' : ' hidden'}>
-            <div class="rc-tiles">
-              ${anyPO ? `<div class="rc-tile${titles.length ? ' rc-star' : ''}"><div class="rc-k">Titles</div><div class="rc-v">${titles.length}</div><div class="rc-s">${titles.length ? titles.map(L => esc(L.e.league.name)).join(', ') : finals.length + ' in the final'}</div></div>` : ''}
-              <div class="rc-tile"><div class="rc-k">Playoffs</div><div class="rc-v">${anyPO ? inPO.length : leagues.filter(L => L.finish.label === 'Clinched').length} <span style="font-size:14px;color:var(--muted)">of ${leagues.length}</span></div><div class="rc-s">${anyPO ? 'leagues made it' : 'clinched, ' + leagues.filter(L => /% playoffs/.test(L.finish.label)).length + ' still alive'}</div></div>
-              <div class="rc-tile${tone(W, Lo)}"><div class="rc-k">Regular season</div><div class="rc-v">${rec(W, Lo, T)}</div><div class="rc-s">every league</div></div>
-              <div class="rc-tile"><div class="rc-k">All-play</div><div class="rc-v">${Math.round(apPct * 100)}%</div><div class="rc-s">of every team, every week</div></div>
-              <div class="rc-tile"><div class="rc-k">Luck</div><div class="rc-v">${(() => { const x = sum('luck'); return (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1); })()}</div><div class="rc-s">wins over what your scores earned</div></div>
-              <div class="rc-tile"><div class="rc-k">Lineups</div><div class="rc-v">${eff != null ? Math.round(eff * 100) + '%' : '—'}</div><div class="rc-s">of the best possible, ${Math.round(sum('opt') - sum('pf'))} pts left on benches</div></div>
-              <div class="rc-tile"><div class="rc-k">Close games</div><div class="rc-v">${rec(leagues.reduce((a, L) => a + L.close[0], 0), leagues.reduce((a, L) => a + L.close[1], 0))}</div><div class="rc-s">decided by under 5</div></div>
-              ${money ? `<div class="rc-tile rc-win"><div class="rc-k">Winnings</div><div class="rc-v">$${money.toLocaleString()}</div><div class="rc-s">from titles</div></div>` : ''}
-            </div>
-            <table class="sr-table"><thead><tr><th>League</th><th>${anyPO ? 'Finish' : 'Playoffs'}</th><th>Record</th><th>Points</th><th>All-play</th><th>Luck</th><th>Best week</th></tr></thead><tbody>
-              ${rows.map(L => `<tr${L.contending ? '' : ' class="sr-rebuild"'}><td>${esc(L.e.league.name)}</td><td><span class="sr-fin ${L.finish.cls}">${L.finish.label}</span></td><td>${rec(L.w, L.l, L.t)}</td><td>${L.pfRank ? ord(L.pfRank) + ' of ' + L.teams : '—'}</td><td>${L.apW + L.apL ? Math.round(L.apW / (L.apW + L.apL) * 100) + '%' : '—'}</td><td class="${L.luck > 0.5 ? 'sr-pos' : L.luck < -0.5 ? 'sr-neg' : ''}">${L.luck >= 0 ? '+' : '−'}${Math.abs(L.luck).toFixed(1)}</td><td>${L.best ? L.best.pts.toFixed(1) + ' <span class="cc-dim">wk ' + L.best.wk + '</span>' : '—'}</td></tr>`).join('')}
-            </tbody></table>
-            <div class="rc-grid">
-              <div><div class="pp-scen-label">Your MVPs (points started for you)</div>${plist(top(forP))}</div>
-              <div><div class="pp-scen-label">Your killers (points scored against you)</div>${plist(top(agP))}</div>
-              <div><div class="pp-scen-label">The year in a few lines</div><ul class="rc-list">
-                ${byLuck[0] && byLuck[0].luck > 0.5 ? `<li>Luckiest: <b>${esc(byLuck[0].e.league.name)}</b>, ${byLuck[0].luck.toFixed(1)} more wins than your scores earned.</li>` : ''}
-                ${byLuck.length && byLuck[byLuck.length - 1].luck < -0.5 ? `<li>Unluckiest: <b>${esc(byLuck[byLuck.length - 1].e.league.name)}</b>, ${Math.abs(byLuck[byLuck.length - 1].luck).toFixed(1)} wins short.</li>` : ''}
-                ${bestWk ? `<li>Best week: <b>${bestWk.best.pts.toFixed(1)}</b> in ${esc(bestWk.e.league.name)}, week ${bestWk.best.wk}.</li>` : ''}
-                ${bench && bench.opt - bench.pf > 0 ? `<li>Most left on the bench: <b>${esc(bench.e.league.name)}</b>, ${Math.round(bench.opt - bench.pf)} pts.</li>` : ''}
-              </ul></div>
-            </div>
-            <p class="pp-note">Regular-season weeks only for records, all-play and luck. Luck is your wins against the wins your weekly scores would have earned against the whole league. Finishes come from Sleeper's playoff bracket. Greyed rows are leagues you have marked as rebuilding.</p>
-          </div>
-        </section>`;
+      // Trades.
+      const trades = leagues.flatMap(L => L.trades);
+      const valTrades = trades.filter(x => x.dyn && (x.got.length || x.gave.length || x.picks.got || x.picks.gave));
+      const names = (ids, n) => ids.map(id => esc(pName(dict, id))).concat(n ? [n + ' pick' + (n === 1 ? '' : 's')] : []).join(', ') || 'nothing';
+      const tradeLi = (x, val) => `<li><div class="sr-tr-top"><b>${esc(x.e.league.name)}</b><span class="cc-dim"> &middot; week ${x.wk0 || '—'}</span><span class="cc-num ${val >= 0 ? 'sr-pos' : 'sr-neg'}">${val === x.now ? sgn(x.now, 2) : sgn(x.net, 0) + ' pts'}</span></div><div class="sr-tr-sides">Got ${names(x.got, x.picks.got)} &middot; gave ${names(x.gave, x.picks.gave)}${val === x.now && x.then != null ? ` <span class="cc-dim">(${sgn(x.then, 2)} when made)</span>` : ''}</div></li>`;
+      const bestT = valTrades.slice().sort((a, b) => b.now - a.now).slice(0, 3).filter(x => x.now > 0);
+      const worstT = valTrades.slice().sort((a, b) => a.now - b.now).slice(0, 3).filter(x => x.now < 0);
+      const helped = trades.filter(x => x.ptsFor || x.ptsGave).sort((a, b) => b.net - a.net).slice(0, 3).filter(x => x.net > 0);
+
+      // Portfolio movers.
+      const mv = {};
+      leagues.forEach(L => Object.entries(L.movers).forEach(([pid, o]) => { const m = mv[pid] || (mv[pid] = { id: pid, d: 0, lg: 0, traded: 0 }); m.d += o.d; m.lg++; if (o.since === 'trade') m.traded++; }));
+      const mvArr = Object.values(mv);
+      const mvList = (arr) => arr.length ? `<ol class="rc-list rc-plist">${arr.map(o => `<li>${hs(o.id)}${esc(pName(dict, o.id))} <span class="cc-dim">&nbsp;${o.lg} league${o.lg === 1 ? '' : 's'}${o.traded ? ', ' + o.traded + ' by trade' : ''}</span><span class="cc-num ${o.d >= 0 ? 'sr-pos' : 'sr-neg'}">${sgn(o.d, 2)}</span></li>`).join('')}</ol>` : '<p class="rc-line">No value history for this season yet.</p>';
+      const gainers = mvArr.slice().sort((a, b) => b.d - a.d).slice(0, 5).filter(o => o.d > 0.005);
+      const losers = mvArr.slice().sort((a, b) => a.d - b.d).slice(0, 5).filter(o => o.d < -0.005);
+      const totalMv = mvArr.reduce((a, o) => a + o.d, 0);
+
+      return `
+        <div class="sr-head"><div><b>${season} season</b> <span class="cc-dim">through week ${lastWeek}</span></div>
+          <span class="ww-toggle-group"><span class="ww-toggle${mode === 'contending' ? ' active' : ''}" data-sr-mode="contending">Contending teams</span><span class="ww-toggle${mode === 'all' ? ' active' : ''}" data-sr-mode="all">All teams</span></span></div>
+        <div class="rc-tiles">
+          ${anyPO ? `<div class="rc-tile${titles.length ? ' rc-star' : ''}"><div class="rc-k">Titles</div><div class="rc-v">${titles.length}</div><div class="rc-s">${titles.length ? titles.map(L => esc(L.e.league.name)).join(', ') : finals.length + ' in the final'}</div></div>` : ''}
+          <div class="rc-tile"><div class="rc-k">Playoffs</div><div class="rc-v">${anyPO ? inPO.length : leagues.filter(L => L.finish.label === 'Clinched').length} <span style="font-size:14px;color:var(--muted)">of ${leagues.length}</span></div><div class="rc-s">${anyPO ? 'leagues made it' : 'clinched, ' + leagues.filter(L => /% playoffs/.test(L.finish.label)).length + ' still alive'}</div></div>
+          <div class="rc-tile${tone(W, Lo)}"><div class="rc-k">Regular season</div><div class="rc-v">${rec(W, Lo, T)}</div><div class="rc-s">${mode === 'all' ? 'every league' : 'contending leagues'}</div></div>
+          <div class="rc-tile"><div class="rc-k">All-play</div><div class="rc-v">${Math.round(apPct * 100)}%</div><div class="rc-s">of every team, every week</div></div>
+          <div class="rc-tile"><div class="rc-k">Luck</div><div class="rc-v">${sgn(sum('luck'))}</div><div class="rc-s">wins over what your scores earned</div></div>
+          <div class="rc-tile"><div class="rc-k">Lineups</div><div class="rc-v">${eff != null ? Math.round(eff * 100) + '%' : '—'}</div><div class="rc-s">of the best possible, ${Math.round(sum('opt') - sum('pf'))} pts left on benches</div></div>
+          <div class="rc-tile"><div class="rc-k">Close games</div><div class="rc-v">${rec(leagues.reduce((a, L) => a + L.close[0], 0), leagues.reduce((a, L) => a + L.close[1], 0))}</div><div class="rc-s">decided by under 5</div></div>
+          ${mvArr.length ? `<div class="rc-tile${totalMv >= 0 ? ' rc-win' : ' rc-loss'}"><div class="rc-k">Portfolio value</div><div class="rc-v">${sgn(totalMv, 1)}</div><div class="rc-s">since the season started</div></div>` : ''}
+          ${money ? `<div class="rc-tile rc-win"><div class="rc-k">Winnings</div><div class="rc-v">$${money.toLocaleString()}</div><div class="rc-s">from titles</div></div>` : ''}
+        </div>
+        <table class="sr-table"><thead><tr><th>League</th><th>${anyPO ? 'Finish' : 'Playoffs'}</th><th>Record</th><th>Points</th><th>All-play</th><th>Luck</th><th>Best week</th></tr></thead><tbody>
+          ${rows.map(L => `<tr${L.contending ? '' : ' class="sr-rebuild"'}><td>${esc(L.e.league.name)}</td><td><span class="sr-fin ${L.finish.cls}">${L.finish.label}</span></td><td>${rec(L.w, L.l, L.t)}</td><td>${L.pfRank ? ord(L.pfRank) + ' of ' + L.teams : '—'}</td><td>${L.apW + L.apL ? Math.round(L.apW / (L.apW + L.apL) * 100) + '%' : '—'}</td><td class="${L.luck > 0.5 ? 'sr-pos' : L.luck < -0.5 ? 'sr-neg' : ''}">${sgn(L.luck)}</td><td>${L.best ? L.best.pts.toFixed(1) + ' <span class="cc-dim">wk ' + L.best.wk + '</span>' : '—'}</td></tr>`).join('')}
+        </tbody></table>
+
+        <h3 class="sr-h">Your players</h3>
+        <div class="rc-grid">
+          <div><div class="pp-scen-label">MVPs (points started for you)</div>${plist(topBy(forP, 'pts', true), 'pts')}</div>
+          <div><div class="pp-scen-label">Beat their projection (yours)</div>${plist(topBy(forP, 'over', true), 'over')}</div>
+          <div><div class="pp-scen-label">Missed their projection (yours)</div>${plist(topBy(forP, 'over', false), 'over')}</div>
+        </div>
+        <h3 class="sr-h">Against you</h3>
+        <div class="rc-grid">
+          <div><div class="pp-scen-label">Killers (points scored against you)</div>${plist(topBy(agP, 'pts', true), 'pts')}</div>
+          <div><div class="pp-scen-label">Killed you (theirs, over projection)</div>${plist(topBy(agP, 'over', true), 'over')}</div>
+          <div><div class="pp-scen-label">Bailed you out (theirs, under projection)</div>${plist(topBy(agP, 'over', false), 'over')}</div>
+        </div>
+
+        <h3 class="sr-h">Trades</h3>
+        <div class="rc-grid">
+          <div><div class="pp-scen-label">Most profitable (value today)</div>${bestT.length ? `<ol class="rc-list sr-trades">${bestT.map(x => tradeLi(x, x.now)).join('')}</ol>` : '<p class="rc-line">None in the black yet.</p>'}</div>
+          <div><div class="pp-scen-label">Least profitable (value today)</div>${worstT.length ? `<ol class="rc-list sr-trades">${worstT.map(x => tradeLi(x, x.now)).join('')}</ol>` : '<p class="rc-line">None in the red.</p>'}</div>
+          <div><div class="pp-scen-label">Helped you this season (points since)</div>${helped.length ? `<ol class="rc-list sr-trades">${helped.map(x => tradeLi(x, x.net)).join('')}</ol>` : '<p class="rc-line">Nothing yet.</p>'}</div>
+        </div>
+
+        <h3 class="sr-h">Portfolio</h3>
+        <div class="rc-grid">
+          <div><div class="pp-scen-label">Gained the most value</div>${mvList(gainers)}</div>
+          <div><div class="pp-scen-label">Lost the most value</div>${mvList(losers)}</div>
+          <div><div class="pp-scen-label">The year in a few lines</div><ul class="rc-list">
+            ${byLuck[0] && byLuck[0].luck > 0.5 ? `<li>Luckiest: <b>${esc(byLuck[0].e.league.name)}</b>, ${byLuck[0].luck.toFixed(1)} more wins than your scores earned.</li>` : ''}
+            ${byLuck.length && byLuck[byLuck.length - 1].luck < -0.5 ? `<li>Unluckiest: <b>${esc(byLuck[byLuck.length - 1].e.league.name)}</b>, ${Math.abs(byLuck[byLuck.length - 1].luck).toFixed(1)} wins short.</li>` : ''}
+            ${bestWk ? `<li>Best week: <b>${bestWk.best.pts.toFixed(1)}</b> in ${esc(bestWk.e.league.name)}, week ${bestWk.best.wk}.</li>` : ''}
+            ${bench && bench.opt - bench.pf > 0 ? `<li>Most left on the bench: <b>${esc(bench.e.league.name)}</b>, ${Math.round(bench.opt - bench.pf)} pts.</li>` : ''}
+            ${trades.length ? `<li>${trades.length} trade${trades.length === 1 ? '' : 's'} this season, ${sgn(valTrades.reduce((a, x) => a + x.now, 0), 2)} in value today.</li>` : ''}
+          </ul></div>
+        </div>
+        <p class="pp-note">Records, all-play and luck are regular-season weeks. Luck is your wins against the wins your weekly scores would have earned against the whole league. Projection lists add up each player's points over or under his projection, week by week, in each league's scoring. Trade value is what each side is worth today; a pick not yet used is priced as a pick. "Points since" is what the players you got scored in your lineup after the trade, against what the players you sent scored in anyone's lineup. Portfolio value counts each player from the start of the season, or from the day you traded for him. Finishes come from Sleeper's playoff bracket.</p>`;
+    }
+
+    async function render() {
+      const my = ++token;
+      if (!cache) box.innerHTML = '<div class="ld-loading">Putting the season together&hellip;</div>';
+      const data = await gather();
+      if (my !== token) return;
+      if (!data) { box.innerHTML = '<div class="rb-empty">No finished weeks yet.</div>'; return; }
+      cache = data;
+      box.innerHTML = `<section class="cc-league rc-wrap sr-wrap">${draw(data)}</section>`;
     }
     box.addEventListener('click', (e) => {
-      if (e.target.closest('[data-sr-toggle]')) { open = !open; render(); }
+      const m = e.target.closest('[data-sr-mode]');
+      if (!m || m.dataset.srMode === mode) return;
+      mode = m.dataset.srMode;
+      try { localStorage.setItem(MODE_KEY, mode); } catch (err) {}
+      if (cache) box.innerHTML = `<section class="cc-league rc-wrap sr-wrap">${draw(cache)}</section>`;
     });
     window.renderSeasonReview = render;
-    document.addEventListener('desk:view', (e) => { if (e.detail === 'records') render(); });
+
+    // Record's three tabs: this year's standings first, then the season
+    // and weekly recaps.
+    const tabs = document.getElementById('rbTabs');
+    let tab = 'standings';
+    function show() {
+      tabs.querySelectorAll('[data-rb-tab]').forEach(el => el.classList.toggle('is-active', el.dataset.rbTab === tab));
+      const body = document.getElementById('rbBody'), wk = document.getElementById('rbRecap');
+      if (body) body.hidden = tab !== 'standings';
+      box.hidden = tab !== 'season';
+      if (wk) wk.hidden = tab !== 'weekly';
+      if (tab === 'season') render();
+      if (tab === 'weekly' && window.renderDeskRecap) window.renderDeskRecap();
+    }
+    if (tabs) tabs.addEventListener('click', (e) => {
+      const t = e.target.closest('[data-rb-tab]');
+      if (!t || t.dataset.rbTab === tab) return;
+      tab = t.dataset.rbTab; show();
+    });
+    window.deskRecordTab = (t) => { tab = t; show(); };
   })();
 
 
