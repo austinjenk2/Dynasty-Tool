@@ -5535,16 +5535,22 @@
   .ss-tep[hidden] { display: none; }
   .ss-line { font-size: 12px; color: var(--muted); white-space: nowrap; }
   .ss-x { background: none; border: 0; font-size: 16px; color: var(--faint); cursor: pointer; }
-  .ln-bar, .wr-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 6px 0 16px; padding: 12px 14px; border-radius: 14px; background: linear-gradient(120deg, rgba(37,99,235,.10), rgba(16,185,129,.10) 55%, rgba(245,158,11,.10)); border: 1px solid var(--border); }
+  .ln-bar, .wr-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 6px 0 16px; padding: 12px 16px; border-radius: 14px; background: #e3ebfb; border: 1px solid #c9d7f3; }
+  .wr-bar { background: #8a9bb3; border-color: #7a8ca6; }
+  .wr-bar .wr-mine { color: #fff; font-weight: 600; }
+  .wr-sort { cursor: pointer; user-select: none; white-space: nowrap; } .wr-sort:hover, .wr-sort.on { color: var(--ink); }
+  .wr-on { font-weight: 700; color: var(--ink); }
+  .wr-nov { font-size: 9px; font-weight: 800; color: var(--muted); border: 1px solid var(--border); border-radius: 3px; padding: 0 3px; margin-left: 4px; vertical-align: middle; }
   .ln-find { display: flex; align-items: center; gap: 8px; flex: 1 1 260px; max-width: 380px; background: var(--card, #fff); border: 1.5px solid var(--border); border-radius: 999px; padding: 7px 14px; transition: border-color .15s, box-shadow .15s; }
   .ln-find:focus-within { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.18); }
   .ln-find svg { width: 16px; height: 16px; color: #2563eb; flex: none; }
   .ln-find input { border: 0; outline: 0; background: transparent; font: inherit; font-size: 14px; width: 100%; color: var(--ink); }
-  .ln-pill { display: inline-flex; align-items: center; gap: 8px; background: var(--card, #fff); border: 1.5px solid var(--border); border-radius: 999px; padding: 4px 6px 4px 14px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: #059669; }
-  .ln-pill select { border: 0; background: rgba(5,150,105,.10); border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 13px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--ink); cursor: pointer; }
+  .ln-pill { display: inline-flex; align-items: center; gap: 8px; background: var(--card, #fff); border: 1.5px solid var(--border); border-radius: 999px; padding: 4px 6px 4px 14px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .ln-pill select { border: 0; background: var(--bg); border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 13px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--ink); cursor: pointer; }
   .ln-legend { margin-left: auto; font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
   .ln-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-left: 6px; } .ln-fav { background: #16a34a; } .ln-dog { background: #dc2626; }
-  .ln-game { margin-bottom: 18px; }
+  .ln-game { margin-bottom: 18px; padding: 14px 18px 16px !important; }
+  .ln-game .cc-table-wrap { margin: 0 -4px; }
   .ln-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 4px 0 10px; }
   .ln-match { display: flex; align-items: center; gap: 10px; font-family: 'Source Serif 4', serif; font-size: 22px; font-weight: 700; }
   .ln-match img { width: 34px; height: 34px; object-fit: contain; }
@@ -14833,6 +14839,7 @@
   // the Rooting Guide's own DOM -- so picking a future week on the
   // Schedule doesn't disturb whatever week the Rooting Guide is pinned to.
   window.__rgWeekRowsCache = window.__rgWeekRowsCache || {};
+  window.computeRootingRowsForWeek = (w) => computeRootingRowsForWeek(w);
   async function computeRootingRowsForWeek(week) {
     const allEntries = Object.values(window.sleeperLeagueData || {}).filter(e => e.roster);
     if (!allEntries.length || !window.sleeperGetPlayerDict) return [];
@@ -22000,10 +22007,26 @@
     const SLEEPER_API = 'https://api.sleeper.app/v1';
     const STORAGE_KEY = 'dynastyToolSleeperUser';
 
+    // One request per address at a time. Several parts of the page ask for
+    // the same thing at once on load (the player list three times, each
+    // league's matchups two or three times), so a request already in flight,
+    // or answered in the last few seconds, is shared rather than repeated.
+    const sfShared = new Map();
+    function sfOnce(url, path) {
+      const hit = sfShared.get(url);
+      if (hit && (hit.pending || Date.now() - hit.at < 5000)) return hit.p;
+      const rec = { pending: true, at: 0, p: null };
+      rec.p = fetch(url).then(res => {
+        if (!res.ok) throw new Error('Sleeper API ' + res.status + ' on ' + path);
+        return res.json();
+      }).then(j => { rec.pending = false; rec.at = Date.now(); return j; },
+        err => { sfShared.delete(url); throw err; });
+      sfShared.set(url, rec);
+      if (sfShared.size > 400) { for (const [k, v] of sfShared) { if (!v.pending && Date.now() - v.at > 5000) sfShared.delete(k); } }
+      return rec.p;
+    }
     async function sleeperFetch(path) {
-      const res = await fetch(SLEEPER_API + path);
-      if (!res.ok) throw new Error('Sleeper API ' + res.status + ' on ' + path);
-      return res.json();
+      return sfOnce(SLEEPER_API + path, path);
     }
 
     // The undocumented projections endpoint lives at the API root, not under
@@ -22011,9 +22034,7 @@
     // it (caught and swallowed as "no projections available"), which is why
     // projections/win-prob never actually loaded on any week.
     async function sleeperFetchRoot(path) {
-      const res = await fetch('https://api.sleeper.app' + path);
-      if (!res.ok) throw new Error('Sleeper API ' + res.status + ' on ' + path);
-      return res.json();
+      return sfOnce('https://api.sleeper.app' + path, path);
     }
 
     // Scouting: another manager's account stands in for yours for this
@@ -42544,8 +42565,17 @@
       const box = document.getElementById('wrBody');
       if (!box) return;
       const fmtSel = document.getElementById('wrFmt');
-      let pos = 'RB', fmt = 'house', q = '', mineOnly = false;
+      let pos = 'RB', fmt = 'house', q = '', mineOnly = false, sortKey = 'd', sortDir = -1;
       const POS_C = { QB: '#dc2626', RB: '#059669', WR: '#2563eb', TE: '#d97706' };
+      const st = (k) => (r) => Number(r.s[k]) || 0;
+      const STAT = {
+        pyd: { h: 'Pass yds', f: st('pass_yd'), d: 0 }, ptd: { h: 'Pass TD', f: st('pass_td'), d: 1 }, int: { h: 'INT', f: st('pass_int'), d: 1 },
+        ryd: { h: 'Rush yds', f: st('rush_yd'), d: 0 }, rtd: { h: 'Rush TD', f: st('rush_td'), d: 1 },
+        rec: { h: 'Rec', f: st('rec'), d: 1 }, cyd: { h: 'Rec yds', f: st('rec_yd'), d: 0 }, ctd: { h: 'Rec TD', f: st('rec_td'), d: 1 },
+        td: { h: 'TDs', f: (r) => (Number(r.s.pass_td) || 0) + (Number(r.s.rush_td) || 0) + (Number(r.s.rec_td) || 0), d: 1 },
+      };
+      const COLS = { QB: ['pyd', 'ptd', 'int', 'ryd', 'rtd'], RB: ['ryd', 'rtd', 'rec', 'cyd', 'ctd'], WR: ['rec', 'cyd', 'ctd', 'ryd'], TE: ['rec', 'cyd', 'ctd'],
+        FLEX: ['ryd', 'rec', 'cyd', 'td'], SFLEX: ['pyd', 'ptd', 'ryd', 'rec', 'cyd', 'td'] };
       function fillFormats() {
         const leagues = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.league.scoring_settings);
         const cur = fmtSel.value || fmt;
@@ -42568,67 +42598,94 @@
         }
         return ssScore(id, stats, dict, fmt, false);
       }
-      async function render() {
-        fillFormats();
-        box.innerHTML = '<div class="ld-loading">Building rankings&hellip;</div>';
-        let ctx;
-        try { ctx = await weekCtx(); } catch (e) { box.innerHTML = '<div class="rb-empty">Could not load this week.</div>'; return; }
+      // Weekly Sweats' own number: leagues he starts for you minus leagues
+      // he starts against you, with the excluded leagues left out.
+      async function sweats(week) {
+        const out = {};
+        try {
+          const rows = window.computeRootingRowsForWeek ? await window.computeRootingRowsForWeek(week) : [];
+          const bl = window.__rgBlacklistSet || new Set();
+          rows.forEach(r => { if (r.id) out[r.id] = r.for.filter(l => !bl.has(l)).length - r.against.filter(l => !bl.has(l)).length; });
+        } catch (e) {}
+        return out;
+      }
+      let base = null;
+      async function load() {
+        const ctx = await weekCtx();
+        const sw = await sweats(ctx.week);
+        const leagues = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.roster);
+        const own = {};
+        leagues.forEach(e => (e.roster.players || []).forEach(id => { own[id] = (own[id] || 0) + 1; }));
+        base = { ctx, sw, own, nLg: leagues.length || 1 };
+      }
+      function draw() {
+        const { ctx, sw, own, nLg } = base;
         const { dict, espn, props } = ctx;
         const desk = window.__sleeperProjectionStats || {};
-        const mine = new Set();
-        Object.values(window.sleeperLeagueData || {}).forEach(e => ((e && e.roster && e.roster.players) || []).forEach(id => mine.add(id)));
         const want = pos === 'FLEX' ? ['RB', 'WR', 'TE'] : pos === 'SFLEX' ? ['QB', 'RB', 'WR', 'TE'] : [pos];
+        const cols = COLS[pos];
         let rows = skillIds(dict).filter(id => want.includes(dict[id].position) && desk[id]).map(id => {
-          const p = dict[id], d = scoreOf(id, desk[id], dict);
-          const k2 = (typeof SB_SIGMA_K !== 'undefined') ? (SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT) : 0.5;
-          const g = espn[p.team];
-          return { id, p, d, lo: d != null ? Math.max(0, d * (1 - 0.84 * k2)) : null, hi: d != null ? d * (1 + 0.84 * k2) : null, g, vegas: !!props[id], line: statLine(desk[id], p.position) };
+          const p = dict[id];
+          return { id, p, s: desk[id], d: scoreOf(id, desk[id], dict), g: espn[p.team], sw: sw[id] != null ? sw[id] : null, own: (own[id] || 0) / nLg };
         }).filter(r => r.d != null && r.d > 0.5 && r.g && !(r.p.injury_status === 'Out' || r.p.injury_status === 'IR'));
         rows.sort((a, b) => b.d - a.d);
-        rows.forEach((r, i) => { r.rk = i + 1; });
-        const shown = rows.filter(r => (!q || (r.p.full_name || '').toLowerCase().includes(q)) && (!mineOnly || mine.has(r.id))).slice(0, pos === 'QB' || pos === 'TE' ? 40 : 80);
+        rows.forEach((r, i) => { r.rk = i + 1; r.imp = impliedTotal(r.g, r.p.team); });
+        const val = (r) => sortKey === 'd' ? r.d : sortKey === 'rk' ? -r.rk : sortKey === 'own' ? r.own : sortKey === 'sw' ? (r.sw == null ? -999 : r.sw) : sortKey === 'imp' ? (r.imp || 0) : STAT[sortKey] ? STAT[sortKey].f(r) : r.d;
+        const sorted = rows.slice().sort((a, b) => sortDir * (val(a) - val(b)) || a.rk - b.rk);
+        const shown = sorted.filter(r => (!q || (r.p.full_name || '').toLowerCase().includes(q)) && (!mineOnly || own[r.id])).slice(0, pos === 'QB' || pos === 'TE' ? 40 : 80);
         if (!shown.length) { box.innerHTML = '<div class="rb-empty">No players match.</div>'; return; }
-        const max = Math.max(...shown.map(r => r.hi || 0), 1);
-        // Tiers: a new one wherever the gap to the next player is unusually
-        // wide for this list.
+        const tiers = sortKey === 'd' && sortDir < 0 && !q && !mineOnly;
         const gaps = rows.slice(0, 60).map((r, i, a) => i ? a[i - 1].d - r.d : 0).filter(Boolean).sort((x, y) => x - y);
         const cut = gaps.length ? Math.max(0.8, gaps[Math.floor(gaps.length * 0.85)]) : 1;
+        const ncol = 7 + cols.length;
+        const th = (k, h, cls) => `<th class="wr-sort${sortKey === k ? ' on' : ''}${cls ? ' ' + cls : ''}" data-wr-sort="${k}">${h}${sortKey === k ? (sortDir < 0 ? ' &#9660;' : ' &#9650;') : ''}</th>`;
         let tier = 1, prev = null, html = '';
         shown.forEach(r => {
-          if (prev && !q && !mineOnly && prev.d - r.d >= cut) tier++;
-          if (!prev || (!q && !mineOnly && prev.d - r.d >= cut)) html += `<tr class="wr-tier"><td colspan="7">${q || mineOnly ? 'Matches' : 'Tier ' + tier}</td></tr>`;
+          if (tiers && (!prev || prev.d - r.d >= cut)) { if (prev) tier++; html += `<tr class="wr-tier"><td colspan="${ncol}">Tier ${tier}</td></tr>`; }
           prev = r;
           const c = POS_C[r.p.position] || '#64748b';
-          const g = r.g, opp = (g.homeAway === 'home' ? 'vs ' : '@ ');
+          const g = r.g, opp = g.homeAway === 'home' ? 'vs' : '@';
           const kick = g.when ? new Date(g.when).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-          const imp = impliedTotal(g, r.p.team);
+          const own = r.own ? Math.round(r.own * 100) + '%' : '<span class="cc-dim">—</span>';
+          const swc = r.sw == null || r.sw === 0 ? '<span class="cc-dim">0</span>' : `<span class="${r.sw > 0 ? 'sr-pos' : 'sr-neg'}"><b>${r.sw > 0 ? '+' : '−'}${Math.abs(r.sw)}</b></span>`;
           html += `<tr style="--wr-c:${c}"><td class="wr-rk">${r.rk}</td>
-            <td><span class="ln-p">${headshot(r.id)}<span><a data-cc-player="${esc(r.id)}" data-name="${esc(r.p.full_name)}" data-team="${esc(r.p.team)}" data-pos="${esc(r.p.position)}"><b>${esc(r.p.full_name)}</b></a>${pos === 'FLEX' || pos === 'SFLEX' ? `<span class="wr-pos">${esc(r.p.position)}</span>` : ''}${mine.has(r.id) ? '<span class="wr-mine-tag">MINE</span>' : ''}${r.p.injury_status ? `<span class="cc-tag cc-tag-inj">${esc(r.p.injury_status)}</span>` : ''}<br><span class="ss-line">${esc(r.line)}</span></span></span></td>
+            <td><span class="ln-p">${headshot(r.id)}<span><a data-cc-player="${esc(r.id)}" data-name="${esc(r.p.full_name)}" data-team="${esc(r.p.team)}" data-pos="${esc(r.p.position)}"><b>${esc(r.p.full_name)}</b></a>${pos === 'FLEX' || pos === 'SFLEX' ? `<span class="wr-pos">${esc(r.p.position)}</span>` : ''}${r.p.injury_status ? `<span class="cc-tag cc-tag-inj">${esc(r.p.injury_status)}</span>` : ''}${props[r.id] ? '' : ' <span class="wr-nov" title="No Vegas props: Sleeper projection">S</span>'}</span></span></td>
+            <td class="cc-num">${own}</td><td class="cc-num">${swc}</td>
             <td><span class="ln-p">${logo(r.p.team, 22)}<span class="cc-dim">${opp}</span>${logo(g.oppAbbr, 22)}<b>${esc(g.oppAbbr || '')}</b></span></td>
-            <td class="cc-dim">${esc(kick)}${imp != null ? `<br>${imp} implied` : ''}</td>
+            <td class="cc-dim">${esc(kick)}${r.imp != null ? `<br><b style="color:var(--ink)">${r.imp}</b> pts implied for ${esc(r.p.team)}` : ''}</td>
             <td class="wr-proj">${r.d.toFixed(1)}</td>
-            <td class="wr-bar-cell"><div class="wr-range" title="${r.lo.toFixed(1)}–${r.hi.toFixed(1)}"><i style="left:${r.lo / max * 100}%;width:${(r.hi - r.lo) / max * 100}%"></i><b style="left:calc(${r.d / max * 100}% - 2px)"></b></div><span class="cc-dim" style="font-size:11px">${r.lo.toFixed(1)}–${r.hi.toFixed(1)}</span></td>
-            <td class="cc-dim" style="font-size:11px">${r.vegas ? 'Vegas' : 'Sleeper'}</td></tr>`;
+            ${cols.map(k => `<td class="cc-num${sortKey === k ? ' wr-on' : ''}">${STAT[k].f(r).toFixed(STAT[k].d)}</td>`).join('')}</tr>`;
         });
-        box.innerHTML = `<table class="wr-table"><thead><tr><th>#</th><th>Player</th><th>Matchup</th><th>Kickoff</th><th>Proj</th><th>Range</th><th>Source</th></tr></thead><tbody>${html}</tbody></table>
-          <p class="pp-note">Ranked by Desk Projection in the scoring above. Range is the middle two-thirds of outcomes. Source says whether the player's projection comes from Vegas props or falls back to Sleeper. Players ruled out are left off.</p>`;
+        box.innerHTML = `<div class="cc-table-wrap"><table class="wr-table"><thead><tr>${th('rk', '#')}<th>Player</th>${th('own', 'Rostered')}${th('sw', 'Sweats')}<th>Matchup</th>${th('imp', 'Kickoff &middot; Vegas')}${th('d', 'Proj')}${cols.map(k => th(k, STAT[k].h)).join('')}</tr></thead><tbody>${html}</tbody></table></div>
+          <p class="pp-note">Ranked by Desk Projection in the scoring above; click any column to sort by it. Rostered is the share of your leagues he is on. Sweats is the Weekly Sweats number: leagues he starts for you minus leagues he starts against you. Implied points are what Vegas expects his team to score, from the spread and total. Stat columns are the projected line behind his projection; an S marks a player with no Vegas props, projected by Sleeper.</p>`;
+      }
+      async function render(reload) {
+        fillFormats();
+        if (reload || !base) {
+          box.innerHTML = '<div class="ld-loading">Building rankings&hellip;</div>';
+          try { await load(); } catch (e) { box.innerHTML = '<div class="rb-empty">Could not load this week.</div>'; return; }
+        }
+        draw();
       }
       document.getElementById('wrTabs').addEventListener('click', (e) => {
         const b = e.target.closest('[data-wr-pos]');
         if (!b) return;
         pos = b.dataset.wrPos;
+        if (STAT[sortKey] && !COLS[pos].includes(sortKey)) { sortKey = 'd'; sortDir = -1; }
         document.querySelectorAll('#wrTabs button').forEach(x => x.classList.toggle('active', x === b));
         render();
       });
       fmtSel.addEventListener('change', () => { fmt = fmtSel.value; render(); });
       let t = null;
-      document.getElementById('wrSearch').addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); clearTimeout(t); t = setTimeout(render, 200); });
+      document.getElementById('wrSearch').addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); clearTimeout(t); t = setTimeout(() => render(), 200); });
       document.getElementById('wrMine').addEventListener('change', (e) => { mineOnly = e.target.checked; render(); });
       box.addEventListener('click', (e) => {
+        const h = e.target.closest('[data-wr-sort]');
+        if (h) { const k = h.dataset.wrSort; if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'rk' ? 1 : -1; } draw(); return; }
         const a = e.target.closest('[data-cc-player]');
         if (a && typeof window.openPlayerModalForId === 'function') window.openPlayerModalForId(a.dataset.ccPlayer, a.dataset.name, a.dataset.team, a.dataset.pos);
       });
-      document.addEventListener('desk:view', (e) => { if (e.detail === 'weekrank') render(); });
+      document.addEventListener('desk:view', (e) => { if (e.detail === 'weekrank') render(true); });
     })();
 
     // ---- The Lines (Game Day) ---------------------------------------------
@@ -42675,7 +42732,9 @@
           if (G.g.indoor) chips.push('<span class="ln-chip">Dome</span>');
           else {
             const temp = wx && wx.temp != null ? wx.temp : (G.g.weather && G.g.weather.tempF);
-            if (G.g.weather && G.g.weather.summary) chips.push(`<span class="ln-chip">${esc(G.g.weather.summary)}</span>`);
+            const sum = G.g.weather && G.g.weather.summary;
+            // The rain chance says it better, so a "Rain" summary is not repeated.
+            if (sum && !(wx && wx.rain != null && /rain|shower|drizzle|storm/i.test(sum))) chips.push(`<span class="ln-chip">${esc(sum)}</span>`);
             if (temp != null) chips.push(`<span class="ln-chip temp${temp < 40 ? ' cold' : ''}">${Math.round(temp)}&deg;F</span>`);
             if (wx && wx.rain != null) chips.push(`<span class="ln-chip rain${wx.rain >= 50 ? ' hi' : ''}">${Math.round(wx.rain)}% rain</span>`);
           }
@@ -43622,7 +43681,7 @@
             now += side === 'got' ? v : -v; then += side === 'got' ? v : -v;
           }
           const fromWk = ts && ts < seasonStart + 9 * 86400000 ? 1 : wk0 + 1;
-          const war = winsAdded(e, me, got, gave, fromWk, Math.min(lastWeek, start - 1), byWeek, dict, projs);
+          const war = { added: 0, weeks: 0 };
           L.trades.push({ e, ent, t, ts, got, gave, picks, now, then: hasThen ? then : null, war: war.added, warWeeks: war.weeks, dyn, wk0 });
         }
 
@@ -43769,14 +43828,11 @@
           <div><div class="pp-scen-label">Bailed you out (theirs, under projection)</div>${plist(topBy(agP, 'over', false), 'over')}</div>
         </div>
 
-        <h3 class="sr-h">Trades <span class="cc-dim" style="font-size:13px;font-family:inherit">${trades.length} this season, every league &middot; ${sgn(valTrades.reduce((a, x) => a + x.now, 0), 2)} value today &middot; ${sgn(warTotal)} wins</span></h3>
+        <h3 class="sr-h">Trades <span class="cc-dim" style="font-size:13px;font-family:inherit">${trades.length} this season &middot; ${sgn(valTrades.reduce((a, x) => a + x.now, 0), 2)} value today</span></h3>
         <div class="pp-scen-label">Most profitable (value today)</div>
         ${cardsOf(bestT) || '<p class="rc-line">None in the black yet.</p>'}
         <div class="pp-scen-label">Least profitable (value today)</div>
         ${cardsOf(worstT) || '<p class="rc-line">None in the red.</p>'}
-        <div class="pp-scen-label">Won you games this season</div>
-        ${cardsOf(helped, x => x.war) || '<p class="rc-line">None has added a win yet.</p>'}
-        ${hurt.length ? `<div class="pp-scen-label">Cost you games this season</div>${cardsOf(hurt, x => x.war)}` : ''}
 
         <h3 class="sr-h">Portfolio</h3>
         <div class="rc-grid">
