@@ -1101,6 +1101,8 @@
   .sb-haul[hidden] { display: none; }
   .sb-haul-divider:has(+ .sb-haul[hidden]) { display: none; }
   .sb-haul-k { display: block; text-align: center; margin-top: 4px; }
+  .sb-haul-rows3 { max-width: 300px; margin: 0 auto; }
+  .sb-haul-rows3 .sb-haul-row { padding: 1px 0; gap: 8px; }
   .sb-haul-top { display: flex; justify-content: center; gap: 26px; }
   .sb-haul-o { text-align: center; }
   .sb-haul-o b { display: inline; font-family: 'Source Serif 4', serif; font-size: 26px; font-weight: 700; line-height: 1; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--ink); }
@@ -3310,6 +3312,11 @@
   .sb-card-v2 .sb-card-bar { grid-area: bar; margin: 8px 0 6px; }
   .sb-card-v2 .sb-card-score { grid-area: score; display: flex; justify-content: space-between; text-align: left; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .sb-card-v2 .sb-score-mine, .sb-card-v2 .sb-score-theirs { font-family: inherit; font-size: 13.5px; color: var(--ink); }
+  .sb-card-v2 .sb-score-v3 { display: grid; grid-template-columns: auto 1fr 1fr auto; align-items: baseline; gap: 6px; }
+  .sb-card-v2 .sb-score-v3 .sb-score-mine, .sb-card-v2 .sb-score-v3 .sb-score-theirs { font-size: 15px; font-weight: 700; }
+  .sb-proj3 { font-size: 15px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+  .sb-proj3 small { font-size: 10px; font-weight: 600; color: var(--faint); margin-left: 3px; }
+  .sb-proj3.is-lead { color: #15803d; } .sb-proj3.is-trail { color: #b91c1c; }
   .sb-card-v2.is-open { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy); }
   .sb-card-v2.is-up { border-color: #16a34a; box-shadow: 0 0 0 2px rgba(22,163,74,.25); }
   .sb-card-v2.is-down { border-color: #dc2626; box-shadow: 0 0 0 2px rgba(220,38,38,.22); }
@@ -20183,9 +20190,12 @@
     const best = top.reduce((b, o) => (o.p >= 0.5 ? o.k : b), null);
     haul.hidden = false;
     haul.title = odds.games + ' matchups, projected ' + mean.toFixed(1) + ' wins';
-    haul.innerHTML = '<div class="sb-haul-top">' + top.map(o =>
-      '<div class="sb-haul-o' + (o.k === best ? ' is-top' : '') + '"><b>' + o.k + '+</b><span>' + pct(o.p) + '</span></div>').join('')
-      + '</div><span class="sb-stat-label sb-haul-k">MATCHUPS WON</span>';
+    haul.innerHTML = '<div class="sb-haul-rows3">' + top.map(o => {
+      const tone = o.p >= 0.75 ? ' is-in' : (o.p <= 0.25 ? ' is-out' : ' is-live');
+      return '<div class="sb-haul-row"><span class="sb-haul-th">' + o.k + '+ wins</span>'
+        + '<span class="sb-haul-track"><span class="sb-haul-fill' + tone + '" style="width:' + Math.max(1, Math.round(o.p * 100)) + '%"></span></span>'
+        + '<span class="sb-haul-odds' + tone + '">' + pct(o.p) + '</span></div>';
+    }).join('') + '</div><span class="sb-stat-label sb-haul-k">MATCHUPS WON</span>';
     return;
     // Centred on the projected number, then slid back inside the range if
     // it runs off either end -- a three-league week still shows what it
@@ -35235,7 +35245,7 @@
           </div>
           <div class="sb-card-pct lv-pct ${pctTone}" data-lv-pct>${pctShown == null ? '&mdash;' : `${pctShown}<small>%</small>`}</div>
           <div class="sb-card-bar lv-bar"><i data-lv-bar style="width:${pctShown == null ? 50 : pctShown}%"></i></div>
-          <div class="sb-card-score"><span><b class="sb-score-mine">${myMatchup ? myPts.toFixed(1) : '&mdash;'}</b> <span class="sb-score-proj">${hasData ? 'proj ' + headlineMine.toFixed(1) : ''}</span></span><span><span class="sb-score-proj">${hasData ? 'proj ' + headlineTheirs.toFixed(1) : ''}</span> <b class="sb-score-theirs">${oppMatchup ? oppPts.toFixed(1) : '&mdash;'}</b></span></div>
+          <div class="sb-card-score sb-score-v3"><b class="sb-score-mine">${myMatchup ? myPts.toFixed(1) : '&mdash;'}</b><span class="sb-proj3 ${hasData ? (headlineMine >= headlineTheirs ? 'is-lead' : 'is-trail') : ''}">${hasData ? headlineMine.toFixed(1) + '<small>proj</small>' : ''}</span><span class="sb-proj3 ${hasData ? (headlineTheirs > headlineMine ? 'is-lead' : 'is-trail') : ''}">${hasData ? headlineTheirs.toFixed(1) + '<small>proj</small>' : ''}</span><b class="sb-score-theirs">${oppMatchup ? oppPts.toFixed(1) : '&mdash;'}</b></div>
           <span class="lv-delta" data-lv-delta></span>
           <div class="lv-pop" data-lv-pop></div>
         </div>`;
