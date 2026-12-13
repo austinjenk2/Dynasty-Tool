@@ -5522,6 +5522,22 @@
   .scout-banner b { font-weight: 800; }
   .scout-banner button { font: inherit; font-size: 12px; font-weight: 800; color: var(--ink); background: var(--surface); border: 2px solid var(--ink); border-radius: 999px; padding: 3px 12px; cursor: pointer; }
   .adv-send { padding: 8px 14px; font: 700 13px 'Source Sans 3', sans-serif; text-transform: uppercase; color: var(--surface); background: var(--navy); border: 2px solid var(--ink); border-radius: 8px; cursor: pointer; }
+  /* ---- Start / Sit and The Lines ---- */
+  .ss-box { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin: 10px 0 16px; }
+  .ss-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .ss-head h3 { margin: 0; font-family: 'Source Serif 4', serif; font-size: 18px; }
+  .ss-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  .ss-search { position: relative; }
+  .ss-search input { font: inherit; font-size: 13px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; width: 240px; background: var(--card, #fff); color: var(--ink); }
+  .ss-menu { position: absolute; top: 100%; left: 0; right: 0; z-index: 50; background: var(--card, #fff); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,.12); margin-top: 2px; }
+  .ss-opt { padding: 6px 10px; font-size: 13px; cursor: pointer; } .ss-opt:hover { background: var(--bg); }
+  .ss-tep { font-size: 13px; display: inline-flex; gap: 5px; align-items: center; }
+  .ss-tep[hidden] { display: none; }
+  .ss-line { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .ss-x { background: none; border: 0; font-size: 16px; color: var(--faint); cursor: pointer; }
+  .ln-game { margin-bottom: 14px; }
+  .ln-odds { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; margin: 2px 0 8px; color: var(--muted); }
+  .ln-odds b { color: var(--ink); }
   /* ---- Coin Flips (Game Day) ---- */
   [data-view="decisions"] .cc-refresh { border:1px solid var(--border); background:var(--surface); color:var(--ink); border-radius:6px; padding:6px 12px; font:inherit; cursor:pointer; }
   [data-view="decisions"] .cc-status { color:var(--muted); font-size:13px; }
@@ -7316,8 +7332,21 @@
       <button type="button" class="cc-refresh" id="ccProps" title="Pulls new lines only if the stored ones are over 20 hours old">Refresh Vegas lines</button>
       <span class="cc-status" id="ccStatus"></span>
     </div>
+    <div class="ss-box" id="ssBox"></div>
     <div id="ccAlerts"></div>
     <div id="ccBody"></div>
+  </div>
+
+  <div data-view="lines">
+    <div class="page-title">
+      <h1>The Lines</h1>
+      <p>Every game this week: the spread, the total and each team's implied points, then every player the books have lines on, with his props, the Desk Projection they turn into and Sleeper's for comparison.</p>
+    </div>
+    <div class="sh-toolbar">
+      <label class="sh-field"><span>Find</span><input type="text" id="lnSearch" placeholder="Player or team" autocomplete="off"></label>
+      <label class="sh-field"><span>Scoring</span><select id="lnFmt"><option value="house">Desk (5pt pass TD, PPR, TE 1.5)</option><option value="ppr">Full PPR</option><option value="half">Half PPR</option><option value="std">Standard</option></select></label>
+    </div>
+    <div id="lnBody"></div>
   </div>
 
   <div data-view="gamecast">
@@ -14424,6 +14453,7 @@
       { view: 'lineups', label: 'The Slate' },
       { view: 'decisions', label: 'Coin Flips' },
       { view: 'gamecast', label: 'Press Box' },
+      { view: 'lines', label: 'The Lines' },
       { view: 'rooting', label: 'Weekly Sweats' },
     ] },
     { id: 'values', label: 'Price Guide', pages: [
@@ -42281,6 +42311,179 @@
       }
     }
     window.__ccAnalyze = analyzeLeague;
+
+    // ---- Shared: this week's games, lines and projections ---------------
+    async function weekCtx() {
+      const dict = window.sleeperGetPlayerDict ? await window.sleeperGetPlayerDict() : (window.__sleeperPlayerDict || {});
+      const st = window.getNflState ? await window.getNflState().catch(() => null) : null;
+      const anyE = Object.values(window.sleeperLeagueData || {})[0];
+      const season = (st && st.season) || (anyE && anyE.league.season);
+      const week = (st && st.week) || (anyE && anyE.week) || window.__sleeperLiveWeek;
+      if (window.sleeperGetWeekProjections && !window.__sleeperProjectionStats) await window.sleeperGetWeekProjections(season, week, true).catch(() => null);
+      const espn = window.sleeperGetEspnGameData ? await window.sleeperGetEspnGameData(week, season).catch(() => ({})) : {};
+      const saved = await deskProps.loadWeek(season, week).catch(() => null);
+      if (saved && saved.games && !window.__deskPropsById) { window.__deskPropsById = deskProps.match(saved.games, dict); window.deskApplyProjectionSource(); }
+      const props = saved && saved.games ? deskProps.match(saved.games, dict) : {};
+      return { dict, espn: espn || {}, props, season, week, saved };
+    }
+    const SS_SCORING = {
+      house: Object.assign({}, SB_HOUSE_SCORING),
+      ppr: { pass_yd: 0.04, pass_td: 4, pass_int: -2, pass_2pt: 2, rush_yd: 0.1, rush_td: 6, rush_2pt: 2, rec: 1, rec_yd: 0.1, rec_td: 6, rec_2pt: 2, fum_lost: -2 },
+      half: { pass_yd: 0.04, pass_td: 4, pass_int: -2, pass_2pt: 2, rush_yd: 0.1, rush_td: 6, rush_2pt: 2, rec: 0.5, rec_yd: 0.1, rec_td: 6, rec_2pt: 2, fum_lost: -2 },
+      std: { pass_yd: 0.04, pass_td: 4, pass_int: -2, pass_2pt: 2, rush_yd: 0.1, rush_td: 6, rush_2pt: 2, rec: 0, rec_yd: 0.1, rec_td: 6, rec_2pt: 2, fum_lost: -2 },
+    };
+    function ssScore(id, stats, dict, fmt, tep) {
+      if (!stats) return null;
+      const sc = Object.assign({}, SS_SCORING[fmt] || SS_SCORING.house);
+      if (fmt !== 'house') { if (tep) sc.bonus_rec_te = 0.5; else delete sc.bonus_rec_te; }
+      const pos = dict[id] && dict[id].position;
+      const s = Object.assign({}, stats);
+      ['pts_ppr', 'pts_half_ppr', 'pts_std'].forEach(k => delete s[k]);
+      if (pos === 'TE' && sc.bonus_rec_te && s.bonus_rec_te == null && s.rec != null) s.bonus_rec_te = s.rec;
+      const v = sbCustomScoreFor(s, sc);
+      return v == null ? null : r1(v);
+    }
+    function statLine(s, pos) {
+      if (!s) return '';
+      const f = (v, d) => (Number(v) || 0).toFixed(d == null ? 0 : d);
+      const parts = [];
+      if (pos === 'QB' || Number(s.pass_yd) > 20) parts.push(`${f(s.pass_yd)} pass yds, ${f(s.pass_td, 1)} TD`);
+      if (Number(s.rush_yd) > 1) parts.push(`${f(s.rush_yd)} rush yds${Number(s.rush_td) > 0.05 ? ', ' + f(s.rush_td, 1) + ' TD' : ''}`);
+      if (Number(s.rec) > 0.2) parts.push(`${f(s.rec, 1)} rec, ${f(s.rec_yd)} yds${Number(s.rec_td) > 0.05 ? ', ' + f(s.rec_td, 1) + ' TD' : ''}`);
+      return parts.join(' · ');
+    }
+    const skillIds = (dict) => Object.keys(dict).filter(id => { const p = dict[id]; return p && p.team && ['QB', 'RB', 'WR', 'TE'].includes(p.position); });
+
+    // ---- Start / Sit (Coin Flips) -----------------------------------------
+    // Any players at all -- a friend's league, a league not on Sleeper --
+    // side by side on the Desk Projection, in the scoring you pick.
+    (function initStartSit() {
+      const box = document.getElementById('ssBox');
+      if (!box) return;
+      const picked = [];
+      let fmt = 'house', tep = false, ctx = null, index = null;
+      box.innerHTML = `
+        <div class="ss-head"><h3>Start / Sit</h3><span class="cc-dim">Any players, any league. Type a name, add two or more.</span></div>
+        <div class="ss-bar">
+          <div class="ss-search"><input type="text" id="ssInput" autocomplete="off" placeholder="Add a player&hellip;"><div class="ss-menu" id="ssMenu" hidden></div></div>
+          <label class="sh-field"><span>Scoring</span><select id="ssFmt"><option value="house">Desk (5pt pass TD, PPR, TE 1.5)</option><option value="ppr">Full PPR</option><option value="half">Half PPR</option><option value="std">Standard</option></select></label>
+          <label class="ss-tep"><input type="checkbox" id="ssTep"> TE premium</label>
+          <button type="button" class="cc-refresh" id="ssClear">Clear</button>
+        </div>
+        <div id="ssOut"></div>`;
+      const input = box.querySelector('#ssInput'), menu = box.querySelector('#ssMenu'), out = box.querySelector('#ssOut');
+      async function ensure() {
+        if (!ctx) ctx = await weekCtx();
+        if (!index) index = skillIds(ctx.dict).map(id => ({ id, n: (ctx.dict[id].full_name || '').toLowerCase(), p: ctx.dict[id] }));
+      }
+      function draw() {
+        if (!picked.length) { out.innerHTML = ''; return; }
+        const { dict, espn, props } = ctx;
+        const desk = window.__sleeperProjectionStats || {}, raw = window.__sleeperProjectionStatsRaw || desk;
+        const rows = picked.map(id => {
+          const p = dict[id] || {}, g = p.team ? espn[p.team] : null;
+          const d = ssScore(id, desk[id], dict, fmt, tep), sl = ssScore(id, raw[id], dict, fmt, tep);
+          const k2 = (typeof SB_SIGMA_K !== 'undefined') ? (SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT) : 0.5;
+          return { id, name: nameOf(p), pos: p.position, team: p.team, inj: p.injury_status || null, d, sl, lo: d != null ? r1(Math.max(0, d * (1 - 0.84 * k2))) : null, hi: d != null ? r1(d * (1 + 0.84 * k2)) : null,
+            props: props[id] || null, g, implied: g ? impliedTotal(g, p.team) : null, line: statLine(desk[id], p.position) };
+        }).sort((a, b) => (b.d || 0) - (a.d || 0));
+        const top = rows[0] && rows[0].d;
+        const cols = propCols(rows);
+        out.innerHTML = `<div class="cc-table-wrap"><table class="cc-table ss-table"><thead><tr><th>Player</th><th>Desk Proj</th><th>Range</th><th>Sleeper</th><th>Projected line</th>${cols.map(c => `<th>${c.h}</th>`).join('')}<th>Opp</th><th>Vegas implied</th><th>Kickoff</th><th></th></tr></thead><tbody>${rows.map((r, i) => {
+          const g = r.g, opp = g ? (g.homeAway === 'home' ? 'vs ' : '@ ') + (g.oppAbbr || '?') : 'BYE';
+          const kick = g && g.when ? new Date(g.when).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+          return `<tr class="${i === 0 && r.d != null ? 'cc-pick' : ''}"><td class="cc-name"><a data-cc-player="${esc(r.id)}" data-name="${esc(r.name)}" data-team="${esc(r.team || '')}" data-pos="${esc(r.pos || '')}">${esc(r.name)}</a> <span class="cc-dim">${esc(r.pos || '')} ${esc(r.team || '')}</span>${i === 0 && r.d != null ? '<span class="cc-tag cc-tag-pick">Start</span>' : ''}${r.inj ? `<span class="cc-tag cc-tag-inj">${esc(r.inj)}</span>` : ''}</td>
+            <td class="cc-num"><b>${r.d != null ? r.d : '-'}</b>${i > 0 && r.d != null && top != null ? ` <span class="cc-dim">(${r1(r.d - top)})</span>` : ''}</td>
+            <td class="cc-num cc-dim">${r.lo != null ? r.lo + '–' + r.hi : '-'}</td>
+            <td class="cc-num cc-dim">${r.sl != null ? r.sl : '-'}</td>
+            <td class="ss-line">${esc(r.line)}</td>
+            ${cols.map(c => propCell(r, c)).join('')}
+            <td>${esc(opp)}</td><td class="cc-num">${r.implied != null ? r.implied : '<span class="cc-dim">-</span>'}</td><td class="cc-dim">${esc(kick)}</td>
+            <td><button type="button" class="ss-x" data-ss-rm="${esc(r.id)}" title="Remove">&times;</button></td></tr>`;
+        }).join('')}</tbody></table></div>
+        <p class="pp-note">Desk Proj is the projection source chosen in Settings (Vegas lines by default), scored in the format above. Range is the middle two-thirds of outcomes. Projected line is the stat line behind it.</p>`;
+      }
+      input.addEventListener('input', async () => {
+        await ensure();
+        const q = input.value.trim().toLowerCase();
+        if (q.length < 2) { menu.hidden = true; return; }
+        const desk = window.__sleeperProjectionStats || {};
+        const hits = index.filter(x => x.n.includes(q) && !picked.includes(x.id))
+          .sort((a, b) => (desk[b.id] ? 1 : 0) - (desk[a.id] ? 1 : 0) || (a.n.indexOf(q) - b.n.indexOf(q))).slice(0, 8);
+        menu.innerHTML = hits.map(x => `<div class="ss-opt" data-ss-add="${esc(x.id)}">${esc(x.p.full_name)} <span class="cc-dim">${esc(x.p.position)} ${esc(x.p.team)}</span></div>`).join('') || '<div class="ss-opt cc-dim">No match</div>';
+        menu.hidden = false;
+      });
+      box.addEventListener('click', async (e) => {
+        const add = e.target.closest('[data-ss-add]');
+        if (add) { await ensure(); picked.push(add.dataset.ssAdd); input.value = ''; menu.hidden = true; draw(); input.focus(); return; }
+        const rm = e.target.closest('[data-ss-rm]');
+        if (rm) { picked.splice(picked.indexOf(rm.dataset.ssRm), 1); draw(); return; }
+        const a = e.target.closest('[data-cc-player]');
+        if (a && typeof window.openPlayerModalForId === 'function') window.openPlayerModalForId(a.dataset.ccPlayer, a.dataset.name, a.dataset.team, a.dataset.pos);
+      });
+      document.addEventListener('click', (e) => { if (!box.contains(e.target)) menu.hidden = true; });
+      box.querySelector('#ssFmt').addEventListener('change', (e) => { fmt = e.target.value; box.querySelector('.ss-tep').hidden = fmt === 'house'; if (ctx) draw(); });
+      box.querySelector('.ss-tep').hidden = true;
+      box.querySelector('#ssTep').addEventListener('change', (e) => { tep = e.target.checked; if (ctx) draw(); });
+      box.querySelector('#ssClear').addEventListener('click', () => { picked.length = 0; draw(); });
+      document.addEventListener('desk:view', (e) => { if (e.detail === 'decisions') { ctx = null; index = null; if (picked.length) ensure().then(draw); } });
+    })();
+
+    // ---- The Lines (Game Day) ---------------------------------------------
+    // Every game this week: spread, total and each team's implied points,
+    // then every player with Vegas lines, his props and both projections.
+    (function initLines() {
+      const box = document.getElementById('lnBody');
+      if (!box) return;
+      let fmt = 'house', filter = '';
+      async function render() {
+        box.innerHTML = '<div class="ld-loading">Loading lines&hellip;</div>';
+        let ctx;
+        try { ctx = await weekCtx(); } catch (e) { box.innerHTML = '<div class="rb-empty">Could not load this week.</div>'; return; }
+        const { dict, espn, props, saved } = ctx;
+        const desk = window.__sleeperProjectionStats || {}, raw = window.__sleeperProjectionStatsRaw || desk;
+        const seen = new Set(), games = [];
+        Object.keys(espn).forEach(team => {
+          const g = espn[team];
+          if (!g || g.homeAway !== 'home') return;
+          const key = team + '|' + g.oppAbbr;
+          if (seen.has(key)) return; seen.add(key);
+          games.push({ home: team, away: g.oppAbbr, g });
+        });
+        games.sort((a, b) => new Date(a.g.when || 0) - new Date(b.g.when || 0));
+        const byTeam = {};
+        skillIds(dict).forEach(id => { const t = dict[id].team; if (props[id] || desk[id]) (byTeam[t] = byTeam[t] || []).push(id); });
+        const q = filter.toLowerCase();
+        const html = games.map(G => {
+          const o = G.g.odds || {};
+          const ids = [].concat(byTeam[G.away] || [], byTeam[G.home] || []).filter(id => props[id])
+            .filter(id => !q || (dict[id].full_name || '').toLowerCase().includes(q) || G.home.toLowerCase() === q || G.away.toLowerCase() === q);
+          if (q && !ids.length) return '';
+          const rows = ids.map(id => {
+            const p = dict[id];
+            return { id, name: nameOf(p), pos: p.position, team: p.team, inj: p.injury_status || null, props: props[id], d: ssScore(id, desk[id], dict, fmt, false), sl: ssScore(id, raw[id], dict, fmt, false), line: statLine(desk[id], p.position) };
+          }).sort((a, b) => (b.d || 0) - (a.d || 0));
+          const cols = propCols(rows);
+          const kick = G.g.when ? new Date(G.g.when).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+          const ia = impliedTotal(G.g, G.away), ih = impliedTotal(G.g, G.home);
+          return `<section class="cc-league ln-game">
+            <div class="cc-league-head"><h2>${esc(G.away)} @ ${esc(G.home)}</h2><span class="cc-dim">${esc(kick)}${G.g.indoor ? ' · Dome' : G.g.weather && G.g.weather.summary ? ' · ' + esc(G.g.weather.summary) : ''}</span></div>
+            <div class="ln-odds"><span><b>Spread</b> ${o.details ? esc(o.details) : '—'}</span><span><b>Total</b> ${o.overUnder != null ? o.overUnder : '—'}</span><span><b>${esc(G.away)}</b> ${ia != null ? ia : '—'} implied</span><span><b>${esc(G.home)}</b> ${ih != null ? ih : '—'} implied</span></div>
+            ${rows.length ? `<div class="cc-table-wrap"><table class="cc-table"><thead><tr><th>Player</th><th>Desk Proj</th><th>Sleeper</th><th>Projected line</th>${cols.map(c => `<th>${c.h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr><td class="cc-name"><a data-cc-player="${esc(r.id)}" data-name="${esc(r.name)}" data-team="${esc(r.team || '')}" data-pos="${esc(r.pos || '')}">${esc(r.name)}</a> <span class="cc-dim">${esc(r.pos)} ${esc(r.team)}</span>${r.inj ? `<span class="cc-tag cc-tag-inj">${esc(r.inj)}</span>` : ''}</td><td class="cc-num"><b>${r.d != null ? r.d : '-'}</b></td><td class="cc-num cc-dim">${r.sl != null ? r.sl : '-'}</td><td class="ss-line">${esc(r.line)}</td>${cols.map(c => propCell(r, c)).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="rc-line">No player lines for this game yet.</p>'}
+          </section>`;
+        }).join('');
+        const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+        box.innerHTML = `<p class="cc-status">${saved && saved.games ? `Lines from ${when(saved.fetched_at)}${saved.updated_at ? ', re-pulled ' + when(saved.updated_at) : ''}` : 'No Vegas lines for this week yet. They pull automatically Thursday morning.'}</p>` + (html || '<div class="rb-empty">No games match.</div>');
+      }
+      document.getElementById('lnFmt').addEventListener('change', (e) => { fmt = e.target.value; render(); });
+      let t = null;
+      document.getElementById('lnSearch').addEventListener('input', (e) => { filter = e.target.value.trim(); clearTimeout(t); t = setTimeout(render, 250); });
+      box.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-cc-player]');
+        if (a && typeof window.openPlayerModalForId === 'function') window.openPlayerModalForId(a.dataset.ccPlayer, a.dataset.name, a.dataset.team, a.dataset.pos);
+      });
+      document.addEventListener('desk:view', (e) => { if (e.detail === 'lines') render(); });
+    })();
 
     bodyEl.addEventListener('click', (e) => {
       const a = e.target.closest('[data-cc-player]');
