@@ -1101,10 +1101,10 @@
   .sb-haul[hidden] { display: none; }
   .sb-haul-divider:has(+ .sb-haul[hidden]) { display: none; }
   .sb-haul-k { display: block; text-align: center; margin-top: 4px; }
-  .sb-haul-top { display: flex; justify-content: center; gap: 16px; }
+  .sb-haul-top { display: flex; justify-content: center; gap: 26px; }
   .sb-haul-o { text-align: center; }
-  .sb-haul-o b { display: block; font-family: 'Source Serif 4', serif; font-size: 20px; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--ink); }
-  .sb-haul-o span { font-size: 11px; color: var(--faint); }
+  .sb-haul-o b { display: inline; font-family: 'Source Serif 4', serif; font-size: 26px; font-weight: 700; line-height: 1; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .sb-haul-o span { font-family: 'Source Serif 4', serif; font-size: 26px; font-weight: 700; line-height: 1; color: var(--faint); margin-left: 6px; }
   .sb-haul-o.is-top b { color: var(--gold); }
   .sb-haul-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
   .sb-haul-k { font-size: 9px; font-weight: 800; letter-spacing: 0.7px; color: var(--faint); }
@@ -3252,6 +3252,8 @@
   .sb-gridview .sb-grid .sb-exp-header, .sb-gridview .sb-grid .sb-exp-scoreline { display: none; }
   .sb-live-main { min-width: 0; }
   .sb-feed-col .gc-feed { max-height: 250px; }
+  .sb-live-layout.sb-no-live { grid-template-columns: 1fr !important; }
+  .sb-live-layout.sb-no-live > .sb-feed-col { display: none; }
   /* ---- Live box (top of the Slate's right column) ---- */
   .sbl-box { background: #15171c; border: 1px solid #2a2d35; border-radius: 12px; overflow: hidden; margin-bottom: 14px; color: #e7e9ee; }
   .sbl-head { padding: 10px 14px; font-weight: 700; font-size: 15px; border-bottom: 1px solid #2a2d35; }
@@ -20174,14 +20176,16 @@
     const mean = odds.dist.reduce((t, p, k) => t + p * k, 0);
     // The three likeliest exact counts, in order of wins, compact enough
     // to sit in the top stats row.
-    const top = odds.dist.map((p, k) => ({ k, p })).sort((a, b) => b.p - a.p).slice(0, 3);
-    const best = top[0] && top[0].k;
-    top.sort((a, b) => a.k - b.k);
+    // Three "or better" thresholds around the projected number: 5+, 6+, 7+.
+    let k0 = Math.max(1, Math.round(mean) - 1);
+    k0 = Math.min(k0, Math.max(1, odds.games - 2));
+    const top = [k0, k0 + 1, k0 + 2].filter(k => k <= odds.games).map(k => ({ k, p: odds.atLeast[k] }));
+    const best = top.reduce((b, o) => (o.p >= 0.5 ? o.k : b), null);
     haul.hidden = false;
     haul.title = odds.games + ' matchups, projected ' + mean.toFixed(1) + ' wins';
     haul.innerHTML = '<div class="sb-haul-top">' + top.map(o =>
-      '<div class="sb-haul-o' + (o.k === best ? ' is-top' : '') + '"><b>' + o.k + '</b><span>' + pct(o.p) + '</span></div>').join('')
-      + '</div><span class="sb-stat-label sb-haul-k">MATCHUPS WON &middot; LIKELIEST</span>';
+      '<div class="sb-haul-o' + (o.k === best ? ' is-top' : '') + '"><b>' + o.k + '+</b><span>' + pct(o.p) + '</span></div>').join('')
+      + '</div><span class="sb-stat-label sb-haul-k">MATCHUPS WON</span>';
     return;
     // Centred on the projected number, then slid back inside the range if
     // it runs off either end -- a three-league week still shows what it
@@ -34259,6 +34263,7 @@
     ]);
     const sorted = gcSortGames(games);
     window.__gcSortedGames = sorted;
+    if (window.deskDrawLiveBox) window.deskDrawLiveBox();
 
     // An opened game that is no longer on the slate closes itself.
     if (window.__gcOpenEventId && !sorted.some(g => g.eventId === window.__gcOpenEventId)) {
@@ -35237,6 +35242,7 @@
     }).join('');
     if (!override && window.deskSlateAnimate) window.deskSlateAnimate(sbGrid);
     if (window.deskSlateFit) window.deskSlateFit(sbGrid);
+    if (window.deskDrawLiveBox) window.deskDrawLiveBox();
 
     const ptsValue = document.getElementById('sbStatPtsValue');
     const ptsLabel = document.getElementById('sbStatPtsLabel');
@@ -43287,6 +43293,10 @@
       const box = document.getElementById('sbLiveBox');
       if (!box) return;
       const games = (window.__gcSortedGames || []).filter(g => g.state === 'in');
+      // No game on: the matchups take the whole width and the plays column
+      // goes away until something kicks off.
+      const layout = box.closest('.sb-live-layout');
+      if (layout) layout.classList.toggle('sb-no-live', !games.length);
       if (!games.length) { box.hidden = true; return; }
       const now = Date.now(), lastByGame = {};
       (window.__gcFeedRows || []).forEach(r => { if (r.game && !lastByGame[r.game.eventId]) lastByGame[r.game.eventId] = r.play && r.play.text; });
