@@ -43201,7 +43201,7 @@
     // still have had (your bench, plus whoever you sent away, at what they
     // actually scored that week). Then the result against your opponent,
     // and against the median in a median league, is read again.
-    function winsAdded(e, me, got, gave, fromWk, toWk, byWeek, dict) {
+    function winsAdded(e, me, got, gave, fromWk, toWk, byWeek, dict, projs) {
       const gotSet = new Set(got), slotsAll = e.league.roster_positions || [];
       const blocked = new Set([].concat(e.roster.reserve || [], e.roster.taxi || []));
       const median = !!(e.league.settings && e.league.settings.league_average_match);
@@ -43226,9 +43226,20 @@
           touched = true;
           cf -= Number(pp[sid]) || 0;
           const ok = SB_SLOT_ELIGIBLE[slotsAll[i]] || [];
-          let best = null, bv = -1e9;
-          pool.forEach(id => { if (!used.has(id) && ok.includes(dict[id].position)) { const v = ptsOf(id); if (v > bv) { bv = v; best = id; } } });
-          if (best != null && bv > 0) { used.add(best); cf += bv; return; }
+          // The player you would have started instead: the bench player
+          // projected highest for that week (not whoever happened to score
+          // the most, which only hindsight knows), counted at what he
+          // actually scored.
+          let best = null, bp = -1e9;
+          pool.forEach(id => {
+            if (used.has(id) || !ok.includes(dict[id].position)) return;
+            let pr = null;
+            try { pr = projs && projs[wk] ? Number(sbProjectionFor(id, projs[wk], e.league)) : null; } catch (err) { pr = null; }
+            const key = Number.isFinite(pr) ? pr : -1000 + ptsOf(id) / 1000;
+            if (key > bp) { bp = key; best = id; }
+          });
+          const bv = best != null ? ptsOf(best) : 0;
+          if (best != null) { used.add(best); cf += bv; return; }
           // Nobody on the bench could play the slot: a streamer would have.
           // Replacement level is the average of the three lowest-scoring
           // starters at his position across the league that week.
@@ -43240,7 +43251,7 @@
           // the bottom three alone set the bar far too low, so any starter
           // looked like he won games on his own.
           const repl = lows.length ? lows[Math.floor(lows.length * 0.25)] : 0;
-          cf += Math.max(repl, best != null ? bv : 0);
+          cf += repl;
         });
         weeks++;
         if (!touched) continue;
@@ -43372,7 +43383,7 @@
           if (!ok || h.league.league_id === e.league.league_id) return;
           (h.trades || []).forEach(t => { if (sbTradeCompletedAt(t) >= yearStart && !seenTx.has(t.transaction_id)) { seenTx.add(t.transaction_id); src.push({ t, ent: h }); } });
         });
-        src.forEach(({ t, ent }) => {
+        for (const { t, ent } of src) {
           const meT = ent.roster.roster_id;
           const ts = sbTradeCompletedAt(t), wk0 = ent === e ? (Number(t.leg) || 0) : 0;
           const hasThen = typeof ppHasHistoricalValues === 'function' && ppHasHistoricalValues(ts);
@@ -43383,17 +43394,20 @@
           got.forEach(pid => { now += ppValueForPlayerId(pid, dict) || 0; then += hasThen ? (ppValueForPlayerIdAt(pid, dict, ts) || 0) : 0; });
           gave.forEach(pid => { now -= ppValueForPlayerId(pid, dict) || 0; then -= hasThen ? (ppValueForPlayerIdAt(pid, dict, ts) || 0) : 0; });
           const picks = { got: 0, gave: 0 };
-          (t.draft_picks || []).forEach(pk => {
+          // Priced the way the Receipts card prices it: a pick that has
+          // since been drafted is the player it became.
+          for (const pk of (t.draft_picks || [])) {
             const side = pk.owner_id === meT ? 'got' : pk.previous_owner_id === meT ? 'gave' : null;
-            if (!side) return;
+            if (!side) continue;
             picks[side]++;
-            const v = ppPickValueResolved(null, pk.round, dict, ent, pk) || 0;
+            const resolved = typeof ppResolveDraftedPick === 'function' ? await ppResolveDraftedPick(ent, pk, ts).catch(() => null) : null;
+            const v = ppPickValueResolved(resolved, pk.round, dict, ent, pk) || 0;
             now += side === 'got' ? v : -v; then += side === 'got' ? v : -v;
-          });
+          }
           const fromWk = ts && ts < seasonStart + 9 * 86400000 ? 1 : wk0 + 1;
-          const war = winsAdded(e, me, got, gave, fromWk, Math.min(lastWeek, start - 1), byWeek, dict);
-          L.trades.push({ e, ent, t, ts, got, gave, picks, now, then: hasThen ? then : null, war: war.added, warWeeks: war.weeks, flips: war.flips, dyn, wk0 });
-        });
+          const war = winsAdded(e, me, got, gave, fromWk, Math.min(lastWeek, start - 1), byWeek, dict, projs);
+          L.trades.push({ e, ent, t, ts, got, gave, picks, now, then: hasThen ? then : null, war: war.added, warWeeks: war.weeks, dyn, wk0 });
+        }
 
         // Value gained or lost by everyone on the roster, from the later of
         // the season's start or the day he arrived by trade.
@@ -43487,8 +43501,7 @@
       };
       const cardsOf = (arr, badge) => arr.length ? `<div class="trade-grid sr-trade-grid">${arr.map(x => {
         const html = receipt(x) || `<div class="trade-card"><ol class="rc-list sr-trades">${tradeLi(x, x.now)}</ol></div>`;
-        const fl = badge && (x.flips || []).length ? `<ul class="sr-flips">${x.flips.map(f => `<li class="${f.d > 0 ? 'sr-pos' : 'sr-neg'}">Week ${f.wk}: ${esc(f.txt)}</li>`).join('')}</ul>` : '';
-        return `<div class="sr-trade-wrap">${badge ? `<div class="sr-trade-badge ${badge(x) >= 0 ? 'sr-pos' : 'sr-neg'}">${badge(x) >= 0 ? '+' : '−'}${Math.abs(badge(x)).toFixed(1)} wins</div>` : ''}${fl}${html}</div>`;
+        return `<div class="sr-trade-wrap">${badge ? `<div class="sr-trade-badge ${badge(x) >= 0 ? 'sr-pos' : 'sr-neg'}">${badge(x) >= 0 ? '+' : '−'}${Math.abs(badge(x)).toFixed(1)} wins</div>` : ''}${html}</div>`;
       }).join('')}</div>` : '';
       const tradeLi = (x, val) => `<li><div class="sr-tr-top"><b>${esc(x.e.league.name)}</b><span class="cc-dim"> &middot; week ${x.wk0 || '—'}</span><span class="cc-num ${val >= 0 ? 'sr-pos' : 'sr-neg'}">${val === x.now ? sgn(x.now, 2) : sgn(x.net, 0) + ' pts'}</span></div><div class="sr-tr-sides">Got ${names(x.got, x.picks.got)} &middot; gave ${names(x.gave, x.picks.gave)}${val === x.now && x.then != null ? ` <span class="cc-dim">(${sgn(x.then, 2)} when made)</span>` : ''}</div></li>`;
       const bestT = valTrades.slice().sort((a, b) => b.now - a.now).slice(0, 3).filter(x => x.now > 0);
