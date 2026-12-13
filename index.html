@@ -22132,7 +22132,18 @@
     // season model reads now refreshes on one shared half-hour clock, so
     // anyone looking in the same half hour sees the same numbers.
     window.__sleeperWeekProjBucket = window.__sleeperWeekProjBucket || 0;
+    // Any page asking for the live week by number (League Matchups, a week
+    // dropdown left on this week) gets the Desk Projection, not Sleeper's raw
+    // line: the shared map is the one the projection source rewrote.
     async function getWeekProjections(season, week, isLiveWeek) {
+      const map = await getWeekProjectionsRaw(season, week, isLiveWeek);
+      const live = window.__sleeperProjectionStats;
+      if (!isLiveWeek && map && live && Number(week) === Number(window.__sleeperLiveWeek)) {
+        return Object.assign({}, map, { __statsMap: live });
+      }
+      return map;
+    }
+    async function getWeekProjectionsRaw(season, week, isLiveWeek) {
       const cacheKey = `${season}_${week}`;
       const bucket = window.ppDataBucket ? window.ppDataBucket() : Math.floor(Date.now() / 1800000);
       if (window.__sleeperWeekProjBucket !== bucket) {
