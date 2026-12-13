@@ -13,7 +13,7 @@ export const config = { maxDuration: 60 };
 
 const INSTRUCTIONS = `The Desk: dynasty fantasy football analysis for Sleeper leagues.
 Every tool takes the user's Sleeper username; ask for it once if you don't know it.
-Start with list_leagues. Odds come from a 10,000-season simulation that accounts for injuries, schedule and scoring history.
+Start with list_leagues. For trades: roster to see players, values and picks; trade_ideas for realistic offers; evaluate_trade for what a trade does to both teams. Odds come from a 10,000-season simulation that accounts for injuries, schedule and scoring history.
 Report percentages as given. Everything is read-only; nothing is ever changed in Sleeper.`;
 
 // One warm Desk per function instance, refreshed every 10 minutes so
@@ -25,12 +25,24 @@ function getDesk() {
   return desk;
 }
 
+const ARG_HELP = {
+  username: 'Sleeper username',
+  league: 'League name (or part of it) or league id',
+  team: "Another team in the league: team name or manager's username",
+  partner: "The other team in the trade: team name or manager's username",
+  give: 'Players you send, comma-separated names',
+  get: 'Players you receive, comma-separated names',
+  give_picks: "Picks you send, comma-separated, like '2027 1st' or '2027 2nd (Team X)'",
+  get_picks: "Picks you receive, comma-separated, like '2027 1st' or '2028 1st (their own)'",
+  target: 'One player you want to get, by name',
+};
+
 function buildServer() {
   const server = new McpServer({ name: 'the-desk', version: '0.1.0' }, { instructions: INSTRUCTIONS });
   for (const [name, t] of Object.entries(TOOLS)) {
     const shape = {};
     for (const [k, type] of Object.entries(t.input)) {
-      const base = z.string().describe(k === 'username' ? 'Sleeper username' : k === 'league' ? 'League name (or part of it) or league id' : k);
+      const base = z.string().describe(ARG_HELP[k] || k);
       shape[k] = type.endsWith('?') ? base.optional() : base;
     }
     server.registerTool(name, { description: t.description, inputSchema: shape, annotations: { readOnlyHint: true } }, async (args) => {

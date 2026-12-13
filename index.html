@@ -1740,8 +1740,10 @@
      drive arc and a per-game hero -- is gone. It animated on every tick of
      a page that re-renders every twenty seconds, and it showed one game at
      a time, which is the opposite of what this page is for. */
-  .gc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-  .gc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-content: start; }
+  .gc-split { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
+  /* The Press Box is the NFL slate alone now (the play-by-play lives on
+     The Slate), so the games take the whole width. */
+  .gc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; align-content: start; }
   .gc-grid .gc-card { width: auto; min-width: 0; margin: 0; flex: none; scroll-snap-align: none; }
   /* The open game's panel spans the whole left half rather than living
      inside a 300px card, which is the only way a box score fits. */
@@ -3209,6 +3211,71 @@
   .settings-label { font-size: 14px; font-weight: 700; color: var(--ink); }
   .settings-sub { font-size: 12px; color: var(--muted); margin-top: 4px; max-width: 520px; }
   .settings-panel + .settings-panel { margin-top: 16px; }
+  /* ---- Press Box: your matchups, live ------------------------------- */
+  /* The Slate: matchups on the left, the play-by-play on the right. */
+  .sb-live-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 30%); gap: 14px; align-items: start; }
+  /* Grid View sizes itself to the cards: the most cards in any one group
+     sets how many columns the matchups need (1-3), and the play-by-play
+     takes whatever is left -- wide on a week with five leagues, about a
+     third of the page when every row is full. Set by deskSlateFit. */
+  .sb-gridview .sb-live-layout { grid-template-columns: minmax(0, var(--sb-main, 2.4fr)) minmax(300px, 1fr); }
+  .sb-gridview .sb-live-main .sb-grid { grid-template-columns: repeat(var(--sb-cols, 3), minmax(0, 1fr)); }
+  /* The open matchup sits right under its own card in Grid View, so its
+     heading and score line only repeated the card: straight to lineups. */
+  .sb-gridview .sb-grid .sb-exp-header, .sb-gridview .sb-grid .sb-exp-scoreline { display: none; }
+  .sb-live-main { min-width: 0; }
+  .sb-feed-col .gc-feed { max-height: calc(100vh - 150px); }
+  .sb-feed-col .gc-panel-head { flex-wrap: wrap; gap: 6px; }
+  .sb-feed-col .ww-toggle { padding-left: 8px; padding-right: 8px; }
+  @media (max-width: 1100px) { .sb-live-layout { grid-template-columns: 1fr; } .sb-feed-col { position: static; } }
+  /* Standard view: a narrow column of cards beside the open matchup. */
+  .sb-live-main .sb-split { grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); }
+  .sb-gridview .sb-live-main .sb-split { grid-template-columns: 1fr; }
+  .sb-gridview .sb-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  @media (max-width: 1100px) { .sb-live-main .sb-split { grid-template-columns: 1fr; } }
+  /* The compact card. */
+  .sb-card.sb-card-v2 { position: relative; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "logo main pct" "bar bar bar" "score score score";
+    column-gap: 9px; row-gap: 0; align-items: center; padding: 10px 12px 10px; border-radius: 10px; background: var(--surface);
+    transition: border-color .4s, box-shadow .4s, transform .2s; }
+  .sb-card-v2:hover { transform: translateY(-1px); }
+  .sb-card-v2 .sb-card-logo { grid-area: logo; width: 28px; height: 28px; font-size: 11px; }
+  .sb-card-v2 .sb-card-main { grid-area: main; }
+  .sb-card-v2 .sb-card-name { font-size: 13px; }
+  .sb-card-v2 .sb-card-record { font-size: 12px; margin-left: 5px; }
+  .sb-card-v2 .sb-card-meta { font-size: 11px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sb-card-v2 .sb-card-pct { grid-area: pct; }
+  .sb-card-v2 .sb-card-bar { grid-area: bar; margin: 8px 0 6px; }
+  .sb-card-v2 .sb-card-score { grid-area: score; display: flex; justify-content: space-between; text-align: left; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sb-card-v2 .sb-score-mine, .sb-card-v2 .sb-score-theirs { font-family: inherit; font-size: 13.5px; color: var(--ink); }
+  .sb-card-v2.is-open { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy); }
+  .sb-card-v2.is-up { border-color: #16a34a; box-shadow: 0 0 0 2px rgba(22,163,74,.25); }
+  .sb-card-v2.is-down { border-color: #dc2626; box-shadow: 0 0 0 2px rgba(220,38,38,.22); }
+  @media (max-width: 900px) { .sb-card.sb-card-v2 { display: grid; } .sb-card-v2 .sb-card-score { order: 0; } }
+  .lv-pct { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; letter-spacing: -.02em; transition: color .4s; }
+  .lv-pct small { font-size: 13px; font-weight: 700; }
+  .lv-pct.good { color: #15803d; } .lv-pct.bad { color: #b91c1c; } .lv-pct.even { color: var(--ink); }
+  .lv-bar { position: relative; height: 7px; border-radius: 4px; background: #fecaca; margin: 10px 0 7px; overflow: hidden; }
+  .lv-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: #16a34a; transition: width 1.1s cubic-bezier(.2,.8,.2,1); }
+  .lv-bar::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; border-left: 1px dashed rgba(0,0,0,.25); }
+  .lv-score { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted, #6b7280); font-variant-numeric: tabular-nums; }
+  .lv-score b { color: var(--ink); font-size: 14px; }
+  .lv-delta { position: absolute; top: 10px; right: 12px; font-size: 12px; font-weight: 800; opacity: 0; transform: translateY(6px); transition: opacity .3s, transform .3s; }
+  .lv-delta.show { opacity: 1; transform: translateY(-14px); }
+  .lv-delta.up { color: #15803d; } .lv-delta.down { color: #b91c1c; }
+  .lv-pop { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 8px;
+    background: var(--ink); color: #fff; font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.25);
+    transform: translateY(130%); opacity: 0; transition: transform .45s cubic-bezier(.2,.9,.25,1.2), opacity .3s; pointer-events: none; }
+  .lv-pop.show { transform: translateY(0); opacity: 1; }
+  .lv-pop img { width: 30px; height: 30px; border-radius: 50%; background: rgba(255,255,255,.15); object-fit: cover; flex-shrink: 0; }
+  .lv-pop .lv-pop-txt { min-width: 0; flex: 1; line-height: 1.3; }
+  .lv-pop .lv-pop-txt b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lv-pop .lv-pop-txt span { display: block; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lv-pop .lv-pop-pts { font-weight: 800; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .lv-pop.for { background: #14532d; } .lv-pop.against { background: #7f1d1d; }
+  .lv-live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ef4444; margin-right: 5px; vertical-align: middle; animation: lvPulse 1.6s infinite; }
+  @keyframes lvPulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .lv-bar i, .lv-pop, .lv-delta, .sb-card-v2 { transition: none; } .lv-live { animation: none; } }
+
   #aiConnectPanel { padding-bottom: 16px; }
   .ai-url-row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
   .ai-url-row code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 9px 12px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); font-size: 13px; }
@@ -4701,6 +4768,29 @@
   }
   .trade-subtab:hover:not(.active) { color: var(--ink); }
   .trade-subtab.active { color: var(--ink); border-bottom-color: var(--red); }
+  .mg-modal { width: min(1020px, 96vw); max-width: 1020px; }
+  .mg-hint { font-size: 13px; color: var(--muted, #6b7280); }
+  .mg-table { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .mg-table th { text-align: left; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted, #6b7280); padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; user-select: none; }
+  .mg-table th.is-sorted { color: var(--ink); }
+  .mg-table td { padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .mg-table tr:last-child td { border-bottom: none; }
+  .mg-table td.num, .mg-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .mg-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .mg-name img, .mg-av { width: 26px; height: 26px; border-radius: 50%; flex-shrink: 0; background: var(--border); object-fit: cover; }
+  .mg-name b { display: block; }
+  .mg-name small { display: block; color: var(--muted, #6b7280); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+  .mg-you { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 9px; background: var(--ink); color: #fff; margin-left: 4px; }
+  .mg-co { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 9px; border: 1px solid var(--muted, #6b7280); color: var(--muted, #6b7280); margin-left: 4px; }
+  .mg-badge { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 2px 8px; border-radius: 10px; }
+  .mg-badge.hot { background: #dcfce7; color: #166534; }
+  .mg-badge.mid { background: #fef3c7; color: #92400e; }
+  .mg-badge.cold { background: #e5e7eb; color: #4b5563; }
+  .mga-bar { display: inline-block; height: 6px; border-radius: 3px; background: var(--red); vertical-align: middle; margin-right: 6px; opacity: .8; }
+  .mg-scout { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--ink); background: transparent; color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+  .mg-scout:hover { background: var(--ink); color: #fff; }
+  .mg-wrap { overflow-x: auto; }
+  .mg-note { font-size: 12px; color: var(--muted, #6b7280); margin-top: 8px; }
   /* A league trade has a column per side, not a you/them pair. */
   .trade-col.is-mine .trade-side-label { color: var(--red); }
   .trade-clear-btn:hover { border-color: var(--red); color: var(--red); }
@@ -6290,6 +6380,7 @@
         <div class="ld-nav-btn" id="ldNavRecords"><span class="ld-nav-title">Records</span><span class="ld-nav-sub">Transactions &middot; League History</span></div>
         <div class="ld-nav-btn" id="ldNavSettings"><span class="ld-nav-title">Settings</span><span class="ld-nav-sub">Scoring &middot; Roster &middot; League Rules</span></div>
         <div class="ld-nav-btn" id="ldNavInsights"><span class="ld-nav-title">Insights</span><span class="ld-nav-sub">WAR by Roster</span></div>
+        <div class="ld-nav-btn" id="ldNavScout"><span class="ld-nav-title">Scout a Manager</span><span class="ld-nav-sub">Activity &middot; Trades &middot; Scout</span></div>
         <div class="ld-nav-btn" id="ldNavNotes"><span class="ld-nav-title">Notes</span><span class="ld-nav-sub">Your Notes &middot; Roster Type</span></div>
       </div>
 
@@ -6512,6 +6603,16 @@
     <div class="ww-list" id="ldmuList"><div class="exp-loading">Loading...</div></div>
   </div>
 
+  <div class="ldrec-overlay" id="mgOverlay" hidden></div>
+  <div class="ldrec-modal mg-modal" id="mgModal" hidden>
+    <div class="ldrec-head">
+      <div class="ldrec-title">Scout a Manager <span class="ldrec-title-sub" id="mgTitleLeague">League</span></div>
+      <div class="ldrec-close" id="mgClose">&#10005;</div>
+    </div>
+    <p class="mg-hint" style="margin:10px 0 12px">Who trades, and how often. Scout any of them to see the whole site as their account.</p>
+    <div id="mgBody"></div>
+  </div>
+
   <div class="ldrec-overlay" id="ldsOverlay" hidden></div>
   <div class="ldrec-modal lds-modal" id="ldsModal" hidden>
     <div class="ldrec-head">
@@ -6631,6 +6732,8 @@
         </div>
         </div>
 
+        <div class="sb-live-layout">
+        <div class="sb-live-main">
         <div class="sb-split">
         <div class="sb-split-list">
         <div class="sb-grid" id="sbGrid">
@@ -6838,6 +6941,20 @@
         <div class="sb-split-detail" id="sbDetail">
           <div class="sb-detail-empty">Pick a matchup on the left to open it here.</div>
         </div>
+        </div>
+        </div>
+      <aside class="gc-feed-col sb-feed-col" id="sbFeedCol">
+        <div class="gc-panel-head">
+          <span class="gc-panel-title">Play By Play</span>
+          <span class="ww-toggle-group" id="gcFeedFilter">
+            <span class="ww-toggle active" data-gc-feed="all">Every play</span>
+            <span class="ww-toggle" data-gc-feed="mine">Mine only</span>
+            <span class="ww-toggle" data-gc-feed="swings">Biggest swings</span>
+          </span>
+        </div>
+        <div class="gc-panel-sub" id="gcFeedSub">Newest first, every game at once.</div>
+        <div class="gc-feed" id="gcFeed"><div class="ld-loading">Loading plays&hellip;</div></div>
+      </aside>
         </div>
 
         <template id="sbLineupTemplate">
@@ -7126,18 +7243,6 @@
     </div>
     <div class="gc-split">
       <div class="gc-grid" id="gcGrid"><div class="ld-loading">Loading this week&rsquo;s games&hellip;</div></div>
-      <div class="gc-feed-col">
-        <div class="gc-panel-head">
-          <span class="gc-panel-title">Play By Play</span>
-          <span class="ww-toggle-group" id="gcFeedFilter">
-            <span class="ww-toggle active" data-gc-feed="all">Every play</span>
-            <span class="ww-toggle" data-gc-feed="mine">Mine only</span>
-            <span class="ww-toggle" data-gc-feed="swings">Biggest swings</span>
-          </span>
-        </div>
-        <div class="gc-panel-sub" id="gcFeedSub">Newest first, every game at once.</div>
-        <div class="gc-feed" id="gcFeed"><div class="ld-loading">Loading plays&hellip;</div></div>
-      </div>
     </div>
   </div>
 
@@ -13474,7 +13579,7 @@
 
     <div class="settings-panel" id="aiConnectPanel">
       <div class="settings-label">Connect your AI</div>
-      <div class="settings-sub">Ask your own AI about your leagues -- playoff odds, who to root for, which games matter -- without opening the site. It runs on your AI account, not ours, and only reads public Sleeper data; nothing in Sleeper is ever changed.</div>
+      <div class="settings-sub">Ask your own AI about your leagues -- playoff odds, who to root for, which games matter, trade ideas and what a trade does to your odds -- without opening the site. It runs on your AI account, not ours, and only reads public Sleeper data; nothing in Sleeper is ever changed.</div>
       <div class="ai-url-row">
         <code id="aiConnectUrl"></code>
         <button type="button" id="aiCopyUrl">Copy</button>
@@ -22424,6 +22529,7 @@
         // picks up lineup changes, exactly as the live week does.
         q('scoreboardWeek', 'lineups', () => window.refreshScoreboardWeekOverride && window.refreshScoreboardWeekOverride());
         q('gamecast', 'gamecast', () => window.renderRealGameCast && window.renderRealGameCast());
+        q('gamecastFeed', 'lineups', () => window.renderRealGameCast && window.renderRealGameCast());
         q('trades', 'trades', () => window.renderRealTrades && window.renderRealTrades());
         q('waiver', 'waiver', () => window.renderRealWaiverWire && window.renderRealWaiverWire());
         q('draftRoom', 'draft', () => window.renderRealDraftRoom && window.renderRealDraftRoom());
@@ -25967,6 +26073,7 @@
       try { sessionStorage.removeItem(SCOUT_KEY); } catch (e) {}
       location.reload();
     }
+    window.deskScout = startScouting;
     if (scoutBtn) scoutBtn.addEventListener('click', () => startScouting(scoutInput.value.trim()));
     if (scoutInput) scoutInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') startScouting(scoutInput.value.trim()); });
     const scoutExit = document.getElementById('scoutBannerExit');
@@ -31575,8 +31682,7 @@
       // Hidden tab: no fetches, no repaint. This one pulls an ESPN
       // summary per live game, which is the heaviest repeating job here.
       if (document.hidden) return;
-      const view = document.querySelector('[data-view="gamecast"]');
-      if (!view || !view.classList.contains('is-active')) return;
+      if (!gcOnScreen()) return;
       const tempo = (typeof deskTempo === 'function') ? deskTempo() : 'live';
       const wait = GC_REFRESH_MS[tempo] || 20000;
       if (Date.now() - gcLastRefresh < wait) return;
@@ -34020,6 +34126,14 @@
   // and never waits on anything else; the feed and an opened game's box
   // score fill in behind it. Nothing here re-renders a half that did not
   // change.
+  // The Press Box's data drives two pages now: its own NFL games, and the
+  // play-by-play column on The Slate.
+  function gcOnScreen() {
+    return ['gamecast', 'lineups'].some(v => {
+      const el = document.querySelector(`[data-view="${v}"]`);
+      return el && el.classList.contains('is-active');
+    });
+  }
   async function renderRealGameCast() {
     const __gcT0 = performance.now();
     const grid = document.getElementById('gcGrid');
@@ -34060,8 +34174,7 @@
     }
     gcRenderGrid(sorted, dict);
 
-    const view = document.querySelector('[data-view="gamecast"]');
-    if (!view || !view.classList.contains('is-active')) return;
+    if (!gcOnScreen()) return;
 
     const [statsMap, projMap, espnGameData] = await Promise.all([
       window.sleeperGetWeekStats ? window.sleeperGetWeekStats(season, week) : {},
@@ -34123,6 +34236,7 @@
     if (typeof deskMark === 'function') deskMark('render:gamecast', performance.now() - __gcT0);
     gcFeedPlays(sorted, dict).then(rows => {
       window.__gcFeedRows = rows;
+      if (window.deskLiveTick && isLiveWeek) window.deskLiveTick();
       // The plays have only just been parsed, and they are the freshest
       // stat line anywhere in the app. Fold them in before anything on
       // this page is drawn from them, so the box score, over expected and
@@ -34297,7 +34411,12 @@
     if (feed) {
       feed.addEventListener('click', (e) => {
         const tag = e.target.closest('[data-gc-open]');
-        if (tag) openGame(tag.dataset.gcOpen);
+        if (!tag) return;
+        openGame(tag.dataset.gcOpen);
+        // From The Slate, the game opens on the Press Box, where the box
+        // score and your leagues in it live.
+        const slate = document.querySelector('[data-view="lineups"]');
+        if (slate && slate.classList.contains('is-active') && typeof deskShow === 'function') deskShow('gamecast');
       });
     }
 
@@ -34322,7 +34441,7 @@
   // on its own; this just triggers an immediate render on click instead
   // of waiting up to 20s for the next tick.
   document.addEventListener('desk:view', (e) => {
-    if (e.detail === 'gamecast') renderRealGameCast();
+    if (e.detail === 'gamecast' || e.detail === 'lineups') renderRealGameCast();
   });
 
   window.__sleeperScheduleCache = window.__sleeperScheduleCache || {};
@@ -34995,18 +35114,37 @@
       });
       [myStarterIds, oppStarterIds].forEach(ids => (ids || []).forEach(id => { if (id && id !== '0') idsInMatchup.add(id); }));
       sbCardPlayerIndex[entry.league.league_id] = idsInMatchup;
+      // The live week's card, as numbers, for the Press Box's matchups
+      // column -- the Slate's own figures, so the two pages never differ.
+      if (!override && myMatchup) {
+        (window.__sbLiveCards = window.__sbLiveCards || {})[entry.league.league_id] = {
+          leagueId: entry.league.league_id, name: entry.league.name, logo: sbLeagueLogoImgHtml(entry.league), color,
+          record: recordText || '', oppName, myPts, oppPts,
+          myProj: hasData ? headlineMine : null, oppProj: hasData ? headlineTheirs : null,
+          winPct: winPctForSort >= 0 ? winPctForSort : null, live: playClock.live, left: playClock.left, week: entry.week, at: Date.now(),
+        };
+      }
 
-      return `<div class="sb-card" data-sleeper-league-id="${entry.league.league_id}" data-order="${i}" data-name="${entry.league.name}" data-winpct="${winPctForSort}" data-score="${hasData ? headlineMine : -1}" data-livepts="${myMatchup ? myPts : -1}" data-close="${closeness}" data-liveplayers="${playClock.live}" data-leftplayers="${playClock.left}" data-playoff="${playoffOdds != null ? playoffOdds : -1}" data-wins="${myWins}"${sbWinTintStyle(winPctForSort)}>
+      // Compact: the win chance is the headline, the bar shows it, and the
+      // scores sit underneath (live first, projection beside it). Numbers
+      // that move between refreshes are animated by deskSlateAnimate.
+      const pctShown = winPctForSort >= 0 ? Math.round(winPctForSort) : null;
+      const pctTone = pctShown == null ? 'even' : pctShown >= 55 ? 'good' : pctShown <= 45 ? 'bad' : 'even';
+      return `<div class="sb-card sb-card-v2" data-sleeper-league-id="${entry.league.league_id}" data-order="${i}" data-name="${entry.league.name}" data-winpct="${winPctForSort}" data-score="${hasData ? headlineMine : -1}" data-livepts="${myMatchup ? myPts : -1}" data-close="${closeness}" data-liveplayers="${playClock.live}" data-leftplayers="${playClock.left}" data-playoff="${playoffOdds != null ? playoffOdds : -1}" data-wins="${myWins}">
           <div class="sb-card-logo" style="background:${color}">${sbLeagueLogoImgHtml(entry.league)}</div>
           <div class="sb-card-main">
             <div class="sb-card-name">${entry.league.name}${recordText ? `<span class="sb-card-record">${recordText}</span>` : ''}</div>
-            <div class="sb-card-meta">vs ${oppName}</div>
+            <div class="sb-card-meta">${playClock.live > 0 ? '<span class="lv-live"></span>' : ''}vs ${oppName}</div>
           </div>
-          <div class="sb-card-score"><span class="sb-score-mine">${hasData ? headlineMine.toFixed(1) : '&mdash;'}</span><span class="sb-score-vs">vs</span><span class="sb-score-theirs">${hasData ? headlineTheirs.toFixed(1) : '&mdash;'}</span>${liveScoreHtml}</div>
-          <div class="sb-badge ${badgeClass}">${badgeText}</div>
-          <div class="sb-chevron">&#9662;</div>
+          <div class="sb-card-pct lv-pct ${pctTone}" data-lv-pct>${pctShown == null ? '&mdash;' : `${pctShown}<small>%</small>`}</div>
+          <div class="sb-card-bar lv-bar"><i data-lv-bar style="width:${pctShown == null ? 50 : pctShown}%"></i></div>
+          <div class="sb-card-score"><span><b class="sb-score-mine">${myMatchup ? myPts.toFixed(1) : '&mdash;'}</b> <span class="sb-score-proj">${hasData ? 'proj ' + headlineMine.toFixed(1) : ''}</span></span><span><span class="sb-score-proj">${hasData ? 'proj ' + headlineTheirs.toFixed(1) : ''}</span> <b class="sb-score-theirs">${oppMatchup ? oppPts.toFixed(1) : '&mdash;'}</b></span></div>
+          <span class="lv-delta" data-lv-delta></span>
+          <div class="lv-pop" data-lv-pop></div>
         </div>`;
     }).join('');
+    if (!override && window.deskSlateAnimate) window.deskSlateAnimate(sbGrid);
+    if (window.deskSlateFit) window.deskSlateFit(sbGrid);
 
     const ptsValue = document.getElementById('sbStatPtsValue');
     const ptsLabel = document.getElementById('sbStatPtsLabel');
@@ -42598,6 +42736,275 @@
   })();
 
 
+  // ---- Scout a Manager (a league's page) --------------------------------
+  // Every manager in one league: how much they trade here and across every
+  // league you share with them, trades with you, adds, last trade, and an
+  // Active / Steady / Quiet read; Scout opens the site as their account.
+  //
+  // "You" is your own Sleeper account only. In a league you co-manage, the
+  // roster belongs to its main owner, and he is a different person: he is
+  // listed like anyone else, and trades with him count as "with you" in the
+  // leagues where you each have your own team.
+  (function initScoutManager() {
+    const body = document.getElementById('mgBody');
+    if (!body) return;
+    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const txCache = {};
+    let sortKey = 'perMonth', sortDir = -1, token = 0, current = null;
+    const entries = () => Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && (e.allRosters || []).length > 1);
+    // Your own user id: the owner of any roster you hold outright.
+    const myUserId = () => { const e = entries().find(x => x.roster && !x.isCoOwned); return e ? e.roster.owner_id : null; };
+
+    async function txFor(e) {
+      const id = e.league.league_id;
+      if (txCache[id]) return txCache[id];
+      const live = Number(e.week) || Number(window.__sleeperLiveWeek) || 1;
+      const weeks = Array.from({ length: Math.max(1, Math.min(18, live)) }, (_, i) => i + 1);
+      const store = window.__sleeperTransactionsCache = window.__sleeperTransactionsCache || {};
+      const lists = await Promise.all(weeks.map(async w => {
+        const k = id + '_' + w;
+        if (w < live && store[k]) return store[k];
+        const d = window.sleeperFetch ? await window.sleeperFetch(`/league/${id}/transactions/${w}`).catch(() => []) : [];
+        if (w < live && Array.isArray(d)) store[k] = d;
+        return Array.isArray(d) ? d : [];
+      }));
+      return (txCache[id] = { list: lists.flat().filter(t => t && t.status === 'complete'), weeks: live });
+    }
+    const MONTH = 30 * 24 * 3600 * 1000;
+
+    // Activity per manager over the given leagues, keyed by user id.
+    async function statsOver(list, me) {
+      const per = {};
+      await Promise.all(list.map(async e => {
+        const { list: txs, weeks } = await txFor(e);
+        const months = Math.max(1, weeks / 4.345);
+        // Your roster in this league: yours outright, or the one you co-manage.
+        const myRid = e.roster ? e.roster.roster_id : null;
+        e.allRosters.forEach(r => {
+          const uid = r.owner_id; if (!uid) return;
+          const o = per[uid] || (per[uid] = { leagues: 0, trades: 0, rate: 0, recent: 0, withYou: 0, adds: 0, last: 0 });
+          o.leagues++;
+          let t = 0;
+          txs.forEach(tx => {
+            if (!(tx.roster_ids || []).includes(r.roster_id)) return;
+            if (tx.type === 'trade') {
+              t++; o.trades++;
+              const at = Number(tx.status_updated || tx.created) || 0;
+              if (at > o.last) o.last = at;
+              if (Date.now() - at < MONTH) o.recent++;
+              // With you: a trade between his roster and yours -- never his
+              // own co-managed roster, which is the same team.
+              if (uid !== me && myRid != null && myRid !== r.roster_id && tx.roster_ids.includes(myRid)) o.withYou++;
+            } else if ((tx.type === 'waiver' || tx.type === 'free_agent') && tx.adds && Object.values(tx.adds).includes(r.roster_id)) o.adds++;
+          });
+          o.rate += t / months;
+        });
+      }));
+      Object.values(per).forEach(o => { o.perMonth = o.rate / Math.max(1, o.leagues); });
+      return per;
+    }
+
+    async function rowsFor(entry) {
+      const me = myUserId();
+      const here = await statsOver([entry], me);
+      const all = await statsOver(entries(), me);
+      const rows = entry.allRosters.filter(r => r.owner_id).map(r => {
+        const u = (entry.users || []).find(x => x.user_id === r.owner_id);
+        const h = here[r.owner_id] || {}, a = all[r.owner_id] || {};
+        return { userId: r.owner_id, name: u ? u.display_name : null, avatar: u && u.avatar,
+          team: u ? ((u.metadata && u.metadata.team_name) || u.display_name) : 'Roster ' + r.roster_id,
+          you: r.owner_id === me, coManaged: entry.isCoOwned && entry.roster && entry.roster.roster_id === r.roster_id,
+          trades: h.trades || 0, perMonth: h.perMonth || 0, overall: a.perMonth || 0, leagues: a.leagues || 1,
+          recent: a.recent || 0, withYou: a.withYou || 0, adds: h.adds || 0, last: a.last || 0 };
+      });
+      // Active / Steady / Quiet: thirds of this league, by how much each
+      // trades across every league you share with them.
+      const ranked = rows.slice().sort((x, y) => y.overall - x.overall);
+      const third = Math.ceil(ranked.length / 3);
+      ranked.forEach((o, i) => { o.level = o.overall === 0 ? 2 : i < third ? 0 : i < ranked.length - third ? 1 : 2; });
+      return rows;
+    }
+
+    const COLS = [
+      ['name', 'Manager', false], ['level', 'Activity', false], ['perMonth', 'Trades / mo here', true], ['trades', 'Trades here', true],
+      ['overall', 'Trades / mo, all', true], ['recent', 'Last 30 days', true], ['withYou', 'With you', true], ['adds', 'Adds', true], ['last', 'Last trade', true],
+    ];
+    function draw(rows) {
+      const max = Math.max(0.01, ...rows.map(o => o.perMonth));
+      rows.sort((a, b) => {
+        const k = sortKey;
+        if (k === 'name') return sortDir * -String(a.name || '').localeCompare(String(b.name || ''));
+        if (k === 'level') return sortDir * (b.level - a.level) || b.overall - a.overall;
+        return sortDir * ((a[k] || 0) - (b[k] || 0)) || b.overall - a.overall;
+      });
+      const date = (t) => t ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—';
+      const badge = (l) => `<span class="mg-badge ${['hot', 'mid', 'cold'][l]}">${['ACTIVE', 'STEADY', 'QUIET'][l]}</span>`;
+      body.innerHTML = `<div class="mg-wrap"><table class="mg-table"><thead><tr>${COLS.map(([k, label, num]) =>
+        `<th data-k="${k}" class="${num ? 'num' : ''}${sortKey === k ? ' is-sorted' : ''}">${label}${sortKey === k ? (sortDir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('')}<th></th></tr></thead><tbody>`
+        + rows.map(o => `<tr>
+          <td><div class="mg-name">${o.avatar ? `<img src="https://sleepercdn.com/avatars/thumbs/${esc(o.avatar)}" alt="" loading="lazy">` : '<span class="mg-av"></span>'}
+            <div><b>${esc(o.name || 'Unknown')}${o.you ? '<span class="mg-you">YOU</span>' : ''}${o.coManaged ? '<span class="mg-co">YOU CO-MANAGE</span>' : ''}</b><small>${esc(o.team)}${o.leagues > 1 ? ` · ${o.leagues} leagues with you` : ''}</small></div></div></td>
+          <td>${badge(o.level)}</td>
+          <td class="num">${o.perMonth > 0 ? `<span class="mga-bar" style="width:${Math.max(3, Math.round(40 * o.perMonth / max))}px"></span>` : ''}${o.perMonth.toFixed(1)}</td>
+          <td class="num">${o.trades}</td><td class="num">${o.overall.toFixed(1)}</td><td class="num">${o.recent}</td>
+          <td class="num">${o.you ? '—' : o.withYou}</td><td class="num">${o.adds}</td><td class="num">${date(o.last)}</td>
+          <td>${o.you || !o.name ? '' : `<button type="button" class="mg-scout" data-scout="${esc(o.name)}">Scout</button>`}</td></tr>`).join('')
+        + `</tbody></table></div><p class="mg-note">"Here" is this league this season. "All", last 30 days, with you and last trade cover every league you share with that manager. Active, Steady and Quiet are thirds of this league by how much they trade overall.</p>`;
+      body.querySelectorAll('th[data-k]').forEach(th => th.addEventListener('click', () => {
+        const k = th.dataset.k;
+        if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'name' || k === 'level' ? 1 : -1; }
+        draw(rows);
+      }));
+      body.querySelectorAll('[data-scout]').forEach(b => b.addEventListener('click', () => {
+        if (!window.deskScout) return;
+        if (confirm(`Scout ${b.dataset.scout}? The whole site will show their leagues until you go back to your account.`)) window.deskScout(b.dataset.scout);
+      }));
+    }
+
+    async function open() {
+      const listEl = document.getElementById('ldStandingsList');
+      const leagueId = listEl ? listEl.dataset.leagueId : null;
+      const entry = leagueId && window.sleeperLeagueData ? window.sleeperLeagueData[leagueId] : null;
+      if (!entry) return;
+      current = entry;
+      document.getElementById('mgTitleLeague').textContent = entry.league.name;
+      document.getElementById('mgOverlay').hidden = false;
+      document.getElementById('mgModal').hidden = false;
+      body.innerHTML = '<p class="mg-note">Reading every league\'s transactions…</p>';
+      const my = ++token;
+      const rows = await rowsFor(entry);
+      if (my !== token || current !== entry) return;
+      draw(rows);
+    }
+    const close = () => { document.getElementById('mgOverlay').hidden = true; document.getElementById('mgModal').hidden = true; token++; };
+    const btn = document.getElementById('ldNavScout');
+    if (btn) btn.addEventListener('click', open);
+    document.getElementById('mgClose').addEventListener('click', close);
+    document.getElementById('mgOverlay').addEventListener('click', close);
+    window.deskOpenScoutManager = open;
+  })();
+
+  // ---- The Slate, live ------------------------------------------------------
+  // The Slate's cards are rebuilt on every refresh. This runs after each
+  // rebuild: a card whose win chance moved since the last one counts from
+  // the old number to the new, slides its bar, glows green or red, shows
+  // the change, and pops up the play that moved it -- the newest play in
+  // the play-by-play column (same priced feed) that touched that league.
+  (function initSlateLive() {
+    const shown = {};       // leagueId -> win % last on screen
+    const announced = {};   // leagueId -> play key last popped
+    const glowUntil = {};   // leagueId -> {cls, delta, until} so a glow survives a rebuild
+    const popUntil = {};    // leagueId -> {html, cls, until}
+    let lastSlate = 0, busy = false;
+    const esc = (t) => sbFieldEsc(t == null ? '' : String(t));
+    const reduced = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function countTo(el, from, to) {
+      if (reduced() || from == null || Math.round(from) === Math.round(to)) { el.innerHTML = `${Math.round(to)}<small>%</small>`; return; }
+      const t0 = performance.now(), dur = 900;
+      const step = (now) => {
+        const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+        el.innerHTML = `${Math.round(from + (to - from) * e)}<small>%</small>`;
+        if (k < 1) requestAnimationFrame(step);
+      };
+      el.innerHTML = `${Math.round(from)}<small>%</small>`;
+      requestAnimationFrame(step);
+    }
+
+    function latestPlayFor(leagueId) {
+      const rows = window.__gcFeedRows || [];
+      for (const row of rows) {
+        let imp = null;
+        try { imp = gcPlayImpact(row.game, row.play, row.players); } catch (e) { imp = null; }
+        if (!imp || !imp.signedByLeague || imp.signedByLeague[leagueId] == null) continue;
+        const key = gcPlayKey(row.game, row.play);
+        if (announced[leagueId] === key) return null;
+        const dict = window.__sleeperPlayerDict || {};
+        const pl = (row.players || []).slice().sort((a, b) => Math.abs(b.fp || 0) - Math.abs(a.fp || 0))[0] || {};
+        const p = dict[pl.id] || {};
+        const full = p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || '';
+        return { key, id: pl.id, name: full, did: (pl.descs || []).join(' · ') || row.play.text || '', pts: imp.signedByLeague[leagueId] };
+      }
+      return null;
+    }
+
+    // Columns for Grid View: the biggest group of visible cards, 1 to 3.
+    window.deskSlateFit = (grid) => {
+      const layout = grid && grid.closest('.sb-live-layout');
+      if (!layout) return;
+      let max = 0, run = 0;
+      Array.from(grid.children).forEach(el => {
+        if (el.classList.contains('sb-group-header')) { max = Math.max(max, run); run = 0; return; }
+        if (el.classList.contains('sb-card') && !el.classList.contains('sb-card-filtered')) run++;
+      });
+      max = Math.max(max, run);
+      const cols = Math.max(1, Math.min(3, max || 1));
+      layout.style.setProperty('--sb-cols', cols);
+      layout.style.setProperty('--sb-main', { 1: '0.9fr', 2: '1.6fr', 3: '2.4fr' }[cols]);
+    };
+    // Sorting, grouping and the player search all rearrange the grid after
+    // it is drawn, so refit whenever it changes.
+    const sbGridEl = document.getElementById('sbGrid');
+    if (sbGridEl) {
+      let fitQueued = false;
+      new MutationObserver(() => {
+        if (fitQueued) return; fitQueued = true;
+        requestAnimationFrame(() => { fitQueued = false; window.deskSlateFit(sbGridEl); });
+      }).observe(sbGridEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    }
+    window.deskSlateAnimate = (grid) => {
+      if (!grid) return;
+      const now = Date.now();
+      grid.querySelectorAll('.sb-card-v2[data-sleeper-league-id]').forEach(card => {
+        const id = card.dataset.sleeperLeagueId;
+        const pct = Number(card.dataset.winpct);
+        if (!(pct >= 0)) return;
+        const prev = shown[id];
+        shown[id] = pct;
+        const pctEl = card.querySelector('[data-lv-pct]'), bar = card.querySelector('[data-lv-bar]');
+        const moved = prev != null && Math.round(prev) !== Math.round(pct);
+        if (moved) {
+          // Start from where it was, then move.
+          if (bar && !reduced()) { bar.style.transition = 'none'; bar.style.width = prev + '%'; void bar.offsetWidth; bar.style.transition = ''; requestAnimationFrame(() => { bar.style.width = pct + '%'; }); }
+          if (pctEl) countTo(pctEl, prev, pct);
+          const up = pct > prev;
+          glowUntil[id] = { cls: up ? 'is-up' : 'is-down', delta: `${up ? '+' : '−'}${Math.abs(Math.round(pct) - Math.round(prev))}%`, dcls: up ? 'up' : 'down', until: now + 4000 };
+          const play = latestPlayFor(id);
+          if (play) {
+            announced[id] = play.key;
+            const shot = play.id && typeof sbHeadshotUrl === 'function' ? sbHeadshotUrl(play.id) : '';
+            popUntil[id] = { cls: play.pts >= 0 ? 'for' : 'against', until: now + 7000,
+              html: `${shot ? `<img src="${shot}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="lv-pop-txt"><b>${esc(play.name)}</b><span>${esc(play.did)}</span></span><span class="lv-pop-pts">${play.pts >= 0 ? '+' : '−'}${Math.abs(play.pts).toFixed(1)}</span>` };
+          }
+        }
+        // A glow or pop-up that is still running carries over a rebuild.
+        const g = glowUntil[id];
+        if (g && g.until > now) {
+          card.classList.add(g.cls);
+          const d = card.querySelector('[data-lv-delta]');
+          if (d) { d.className = 'lv-delta ' + g.dcls; d.textContent = g.delta; requestAnimationFrame(() => d.classList.add('show')); setTimeout(() => d.classList.remove('show'), g.until - now); }
+          setTimeout(() => card.classList.remove(g.cls), g.until - now);
+        }
+        const pp = popUntil[id];
+        if (pp && pp.until > now) {
+          const pop = card.querySelector('[data-lv-pop]');
+          if (pop) { pop.className = 'lv-pop ' + pp.cls; pop.innerHTML = pp.html; requestAnimationFrame(() => pop.classList.add('show')); setTimeout(() => pop.classList.remove('show'), pp.until - now); }
+        }
+      });
+    };
+
+    // New plays arrived in the feed: redraw the Slate (at most every 15
+    // seconds) so its numbers, and their animations, follow the plays.
+    window.deskLiveTick = async () => {
+      const slate = document.querySelector('[data-view="lineups"]');
+      if (!slate || !slate.classList.contains('is-active') || busy) return;
+      if (!window.renderRealScoreboard || Date.now() - lastSlate < 15000) return;
+      busy = true; lastSlate = Date.now();
+      try { await window.renderRealScoreboard(); } catch (e) {}
+      busy = false;
+    };
+  })();
+
   // ---- Connect your AI (Settings) ----------------------------------------
   // The MCP endpoint lives on this same site at /api/mcp. The instructions
   // file is built here so it carries the user's own Sleeper username.
@@ -42629,7 +43036,7 @@
       const u = username();
       const md = `---
 name: the-desk
-description: Answer questions about the user's Sleeper fantasy football leagues -- playoff, bye and title odds, this week's scenarios, who to root for, which games matter -- using The Desk's MCP connector. Use whenever the user asks about their fantasy leagues, matchups or playoff chances.
+description: Answer questions about the user's Sleeper fantasy football leagues -- playoff, bye and title odds, this week's scenarios, who to root for, which games matter, trade ideas and trade evaluations -- using The Desk's MCP connector. Use whenever the user asks about their fantasy leagues, matchups or playoff chances.
 ---
 
 # The Desk
@@ -42648,6 +43055,9 @@ ${u ? `The user's Sleeper username is **${u}**. Use it for every tool; don't ask
 | playoff_odds | Playoff / bye / #1 seed / final / title odds and projected wins. Pass a league for every team in it; leave it out for the user's odds in each league. |
 | this_week | One league's week: opponent, win chance, playoff and bye odds with a win vs a loss, and every other game ranked by how much it moves the user's odds (root_for says which side). |
 | biggest_games | Which of the user's games this week swing their playoff odds most, across all leagues. |
+| roster | A team's players (value, rest-of-season points per game, starter or not) and draft picks with their values. Defaults to the user's team. |
+| trade_ideas | Realistic offers in one league, with how likely the other side is to say yes. Optional partner or target player. |
+| evaluate_trade | Value each side, lineup points each side, and both teams' playoff/bye/title odds before and after. Players by name; picks like "2027 1st (Team X)". |
 
 League arguments take the league's name or part of it.
 
@@ -42658,6 +43068,7 @@ League arguments take the league's name or part of it.
 - For "who do I root for", give the two or three games with the biggest swing and skip games that move the odds under 1%.
 - A playoff chance of 100 or 0 means clinched or eliminated in every simulated season; say so plainly.
 - Odds for this week use Sleeper's projections, so they can differ slightly from the website, which uses Vegas lines.
+- Trades: values are The Desk's dynasty values (elite players about 2.5-3, a mid 1st about 1). Before recommending an offer, run evaluate_trade on it and give the user the odds change for both teams. Respect likelihood -- don't push "long shot" offers unless the user asked for that player.
 - Everything is read-only. Never suggest the connector can set lineups, make trades or change anything in Sleeper.
 `;
       const a = document.createElement('a');
