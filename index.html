@@ -5596,6 +5596,7 @@
   .sr-trade-wrap { position: relative; }
   .sr-trade-wrap .trade-card { height: 100%; }
   .sr-trade-wrap .trade-card-icons { display: none; }
+  .sr-flips{list-style:none;margin:0 0 6px;padding:0;font-size:12px;line-height:1.5}
   .sr-trade-badge { position: absolute; top: -9px; right: 12px; z-index: 1; background: var(--surface, #fff); border: 1px solid currentColor; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 800; }
   .sr-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px 0 14px; font-variant-numeric: tabular-nums; }
   .sr-table th { text-align: left; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); padding: 6px 8px; border-bottom: 1px solid var(--border); }
@@ -43205,7 +43206,7 @@
       const blocked = new Set([].concat(e.roster.reserve || [], e.roster.taxi || []));
       const median = !!(e.league.settings && e.league.settings.league_average_match);
       const res = (a, b) => a > b ? 1 : a < b ? 0 : 0.5;
-      let added = 0, weeks = 0;
+      let added = 0, weeks = 0; const flips = [];
       for (let wk = Math.max(1, fromWk); wk <= toWk; wk++) {
         const ms = byWeek[wk] || [];
         const mine = ms.find(m => m.roster_id === me);
@@ -43235,20 +43236,27 @@
           const lows = [];
           ms.forEach(m => { if (m.roster_id === me) return; (m.starters || []).forEach(id => { if (id && dict[id] && dict[id].position === pos) { const v = (m.players_points || {})[id]; if (v != null) lows.push(Number(v)); } }); });
           lows.sort((x, y) => x - y);
-          const repl = lows.length ? lows.slice(0, 3).reduce((x, y) => x + y, 0) / Math.min(3, lows.length) : 0;
+          // A quarter of the way up the league's starters at his position:
+          // the bottom three alone set the bar far too low, so any starter
+          // looked like he won games on his own.
+          const repl = lows.length ? lows[Math.floor(lows.length * 0.25)] : 0;
           cf += Math.max(repl, best != null ? bv : 0);
         });
         weeks++;
         if (!touched) continue;
-        if (opp) added += res(pts, Number(opp.points) || 0) - res(cf, Number(opp.points) || 0);
+        if (opp) {
+          const op = Number(opp.points) || 0, d = res(pts, op) - res(cf, op);
+          if (d) { added += d; flips.push({ wk, d, txt: `${d > 0 ? 'won' : 'lost'} ${pts.toFixed(1)}–${op.toFixed(1)}, ${cf.toFixed(1)} without it` }); }
+        }
         if (median) {
           const others = ms.filter(m => m.roster_id !== me).map(m => Number(m.points) || 0).sort((a, b) => a - b);
           const k = Math.floor((others.length + 1) / 2);
           const beat = (x) => others.filter(o => o < x).length >= k ? 1 : 0;
-          added += beat(pts) - beat(cf);
+          const d = beat(pts) - beat(cf);
+          if (d) { added += d; flips.push({ wk, d, txt: `${d > 0 ? 'beat' : 'missed'} the median, ${cf.toFixed(1)} without it` }); }
         }
       }
-      return { added, weeks };
+      return { added, weeks, flips };
     }
 
     async function finishOf(e, lastWeek) {
@@ -43308,6 +43316,7 @@
       await Promise.all(Array.from({ length: lastWeek }, (_, i) => i + 1).map(async wk => {
         projs[wk] = window.sleeperGetWeekProjections ? await window.sleeperGetWeekProjections(season, wk).catch(() => null) : null;
       }));
+      const hist = window.sbLoadHistoricTrades ? await window.sbLoadHistoricTrades().catch(() => []) : [];
       const seasonStart = Date.UTC(Number(season), 8, 1, 12);
       const hasHist = typeof ppHasHistoricalValues === 'function' && ppHasHistoricalValues(seasonStart);
       const leagues = await Promise.all(entries.map(async (e) => {
@@ -43351,26 +43360,39 @@
         // Trades this season: value now, value then, and the points each
         // side has scored since.
         const dyn = typeof sbLeagueIsDynasty === 'function' ? sbLeagueIsDynasty(e.league) : true;
-        (e.trades || []).forEach(t => {
-          const ts = sbTradeCompletedAt(t), wk0 = Number(t.leg) || 0;
+        // Offseason trades made before the league rolled over to this
+        // season live on LAST season's league in Sleeper, so they are not in
+        // e.trades. They count toward this season all the same.
+        const yearStart = Date.UTC(Number(season), 0, 15);
+        const src = (e.trades || []).map(t => ({ t, ent: e }));
+        const seenTx = new Set(src.map(x => x.t.transaction_id));
+        const chain = (window.__sbSeasonLeagues || {})[e.league.league_id] || {};
+        (hist || []).forEach(h => {
+          const ok = h.league && (h.league.league_id === e.league.previous_league_id || (chain[String(h.league.season)] && chain[String(h.league.season)].league_id === h.league.league_id));
+          if (!ok || h.league.league_id === e.league.league_id) return;
+          (h.trades || []).forEach(t => { if (sbTradeCompletedAt(t) >= yearStart && !seenTx.has(t.transaction_id)) { seenTx.add(t.transaction_id); src.push({ t, ent: h }); } });
+        });
+        src.forEach(({ t, ent }) => {
+          const meT = ent.roster.roster_id;
+          const ts = sbTradeCompletedAt(t), wk0 = ent === e ? (Number(t.leg) || 0) : 0;
           const hasThen = typeof ppHasHistoricalValues === 'function' && ppHasHistoricalValues(ts);
           const got = [], gave = [];
-          Object.entries(t.adds || {}).forEach(([pid, rid]) => { if (rid === me) got.push(pid); });
-          Object.entries(t.drops || {}).forEach(([pid, rid]) => { if (rid === me) gave.push(pid); });
+          Object.entries(t.adds || {}).forEach(([pid, rid]) => { if (rid === meT) got.push(pid); });
+          Object.entries(t.drops || {}).forEach(([pid, rid]) => { if (rid === meT) gave.push(pid); });
           let now = 0, then = 0;
           got.forEach(pid => { now += ppValueForPlayerId(pid, dict) || 0; then += hasThen ? (ppValueForPlayerIdAt(pid, dict, ts) || 0) : 0; });
           gave.forEach(pid => { now -= ppValueForPlayerId(pid, dict) || 0; then -= hasThen ? (ppValueForPlayerIdAt(pid, dict, ts) || 0) : 0; });
           const picks = { got: 0, gave: 0 };
           (t.draft_picks || []).forEach(pk => {
-            const side = pk.owner_id === me ? 'got' : pk.previous_owner_id === me ? 'gave' : null;
+            const side = pk.owner_id === meT ? 'got' : pk.previous_owner_id === meT ? 'gave' : null;
             if (!side) return;
             picks[side]++;
-            const v = ppPickValueResolved(null, pk.round, dict, e, pk) || 0;
+            const v = ppPickValueResolved(null, pk.round, dict, ent, pk) || 0;
             now += side === 'got' ? v : -v; then += side === 'got' ? v : -v;
           });
           const fromWk = ts && ts < seasonStart + 9 * 86400000 ? 1 : wk0 + 1;
           const war = winsAdded(e, me, got, gave, fromWk, Math.min(lastWeek, start - 1), byWeek, dict);
-          L.trades.push({ e, t, ts, got, gave, picks, now, then: hasThen ? then : null, war: war.added, warWeeks: war.weeks, dyn, wk0 });
+          L.trades.push({ e, ent, t, ts, got, gave, picks, now, then: hasThen ? then : null, war: war.added, warWeeks: war.weeks, flips: war.flips, dyn, wk0 });
         });
 
         // Value gained or lost by everyone on the roster, from the later of
@@ -43447,12 +43469,17 @@
       });
 
       // Trades.
-      const trades = leagues.flatMap(L => L.trades);
+      // Trades always cover every league: the contending switch is about
+      // records, and a trade made while retooling is still your trade.
+      const trades = data.leagues.flatMap(L => L.trades);
       const valTrades = trades.filter(x => x.dyn && (x.got.length || x.gave.length || x.picks.got || x.picks.gave));
       const names = (ids, n) => ids.map(id => esc(pName(dict, id))).concat(n ? [n + ' pick' + (n === 1 ? '' : 's')] : []).join(', ') || 'nothing';
-      // The Receipts page's own card for this trade, when it is drawn.
+      // The Receipts page's own card for this trade, when it is drawn. Its
+      // value is the one the lists rank by, so the two pages always agree.
+      const cardFor = (x) => Array.from(document.querySelectorAll('#tradeGrid .trade-card')).find(el => Number(el.dataset.ts) === Number(x.ts) && (el.dataset.league === (x.ent || x.e).league.name || el.dataset.league === x.e.league.name));
+      trades.forEach(x => { const c = cardFor(x); if (c && c.dataset.hasValue !== 'false') x.now = (Number(c.dataset.gotValue) || 0) - (Number(c.dataset.gaveValue) || 0); });
       const receipt = (x) => {
-        const c = Array.from(document.querySelectorAll('#tradeGrid .trade-card')).find(el => el.dataset.league === x.e.league.name && Number(el.dataset.ts) === Number(x.ts));
+        const c = cardFor(x);
         if (!c) return null;
         const k = c.cloneNode(true);
         k.classList.remove('trade-row-hidden'); k.removeAttribute('hidden'); k.style.display = '';
@@ -43460,7 +43487,8 @@
       };
       const cardsOf = (arr, badge) => arr.length ? `<div class="trade-grid sr-trade-grid">${arr.map(x => {
         const html = receipt(x) || `<div class="trade-card"><ol class="rc-list sr-trades">${tradeLi(x, x.now)}</ol></div>`;
-        return `<div class="sr-trade-wrap">${badge ? `<div class="sr-trade-badge ${badge(x) >= 0 ? 'sr-pos' : 'sr-neg'}">${badge(x) >= 0 ? '+' : '−'}${Math.abs(badge(x)).toFixed(1)} wins</div>` : ''}${html}</div>`;
+        const fl = badge && (x.flips || []).length ? `<ul class="sr-flips">${x.flips.map(f => `<li class="${f.d > 0 ? 'sr-pos' : 'sr-neg'}">Week ${f.wk}: ${esc(f.txt)}</li>`).join('')}</ul>` : '';
+        return `<div class="sr-trade-wrap">${badge ? `<div class="sr-trade-badge ${badge(x) >= 0 ? 'sr-pos' : 'sr-neg'}">${badge(x) >= 0 ? '+' : '−'}${Math.abs(badge(x)).toFixed(1)} wins</div>` : ''}${fl}${html}</div>`;
       }).join('')}</div>` : '';
       const tradeLi = (x, val) => `<li><div class="sr-tr-top"><b>${esc(x.e.league.name)}</b><span class="cc-dim"> &middot; week ${x.wk0 || '—'}</span><span class="cc-num ${val >= 0 ? 'sr-pos' : 'sr-neg'}">${val === x.now ? sgn(x.now, 2) : sgn(x.net, 0) + ' pts'}</span></div><div class="sr-tr-sides">Got ${names(x.got, x.picks.got)} &middot; gave ${names(x.gave, x.picks.gave)}${val === x.now && x.then != null ? ` <span class="cc-dim">(${sgn(x.then, 2)} when made)</span>` : ''}</div></li>`;
       const bestT = valTrades.slice().sort((a, b) => b.now - a.now).slice(0, 3).filter(x => x.now > 0);
@@ -43511,7 +43539,7 @@
           <div><div class="pp-scen-label">Bailed you out (theirs, under projection)</div>${plist(topBy(agP, 'over', false), 'over')}</div>
         </div>
 
-        <h3 class="sr-h">Trades <span class="cc-dim" style="font-size:13px;font-family:inherit">${trades.length} this season &middot; ${sgn(valTrades.reduce((a, x) => a + x.now, 0), 2)} value today &middot; ${sgn(warTotal)} wins</span></h3>
+        <h3 class="sr-h">Trades <span class="cc-dim" style="font-size:13px;font-family:inherit">${trades.length} this season, every league &middot; ${sgn(valTrades.reduce((a, x) => a + x.now, 0), 2)} value today &middot; ${sgn(warTotal)} wins</span></h3>
         <div class="pp-scen-label">Most profitable (value today)</div>
         ${cardsOf(bestT) || '<p class="rc-line">None in the black yet.</p>'}
         <div class="pp-scen-label">Least profitable (value today)</div>
