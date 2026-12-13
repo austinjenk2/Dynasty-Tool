@@ -1959,8 +1959,12 @@ export function createSimEngine(host) {
         // draft order the simulation starts from is today's, not Sleeper's
         // from before the rollover.
         const fresh = ppFreshSettings(entry, r);
-        const pf = (fresh.fpts || 0) + (fresh.fpts_decimal || 0) / 100;
-        const ppts = (fresh.ppts || 0) + (fresh.ppts_decimal || 0) / 100;
+        // A replay of an earlier week (Odds Over Time) counts only the points
+        // scored by then; Sleeper's stored totals are today's.
+        const pf = entry.__replay ? mine.reduce((a, b) => a + b, 0) : (fresh.fpts || 0) + (fresh.fpts_decimal || 0) / 100;
+        const ppts0 = (fresh.ppts || 0) + (fresh.ppts_decimal || 0) / 100;
+        const pf0 = (fresh.fpts || 0) + (fresh.fpts_decimal || 0) / 100;
+        const ppts = entry.__replay && pf0 > 0 ? ppts0 * pf / pf0 : ppts0;
         // How wrong the projected level itself could be. Without this the
         // simulation treats a team's weekly mean as a known fact and only
         // rolls the dice on each week around it -- and over five or six
@@ -2026,6 +2030,9 @@ export function createSimEngine(host) {
           wins: (() => {
             const rr = recordById[r.roster_id];
             const storedGames = (st.wins || 0) + (st.losses || 0) + (st.ties || 0);
+            // A replay counts only the results in by its week, never
+            // Sleeper's record as it stands today.
+            if (entry.__replay) return rr ? rr.w + rr.t * 0.5 : 0;
             return rr && (rr.w + rr.l + rr.t) >= storedGames
               ? rr.w + rr.t * 0.5 : (st.wins || 0) + (st.ties || 0) * 0.5;
           })(),
