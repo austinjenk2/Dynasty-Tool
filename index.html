@@ -5567,6 +5567,13 @@
   .pm-prop { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--surface-2, rgba(0,0,0,.05)); color: var(--muted); }
   .pm-prop b { color: var(--ink); font-weight: 600; margin-right: 3px; }
   .rc-wrap { margin-bottom: 18px; }
+  .sr-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px 0 14px; font-variant-numeric: tabular-nums; }
+  .sr-table th { text-align: left; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .sr-table td { padding: 6px 8px; border-bottom: 1px solid var(--border-soft, var(--border)); }
+  .sr-table tr.sr-rebuild td { opacity: .55; }
+  .sr-fin { font-weight: 700; font-size: 12px; }
+  .sr-fin.is-champ { color: #b8860b; } .sr-fin.is-final { color: #2f6db3; } .sr-fin.is-live { color: #15803d; } .sr-fin.is-out { color: var(--muted); font-weight: 600; }
+  .sr-pos { color: #15803d; font-weight: 600; } .sr-neg { color: #b91c1c; font-weight: 600; }
   .rc-week { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--ink); }
   .rc-toggle { font: inherit; font-size: 12px; margin-left: 6px; background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; }
   .rc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 6px 0 14px; }
@@ -13303,6 +13310,7 @@
         <span class="week-menu" id="rbYearMenu" hidden></span>
       </span>
     </div>
+    <div id="rbSeason"></div>
     <div id="rbRecap"></div>
     <div id="rbBody"><div class="rb-empty">Connect your Sleeper account to see your results.</div></div>
   </div>
@@ -30031,6 +30039,7 @@
     if (run === ppPickModelRun && window.__ppScenRender) window.__ppScenRender();
     if (run === ppPickModelRun && window.deskDrawTiers) window.deskDrawTiers();
     if (run === ppPickModelRun && window.deskSlateSwings) window.deskSlateSwings();
+    if (run === ppPickModelRun && window.renderSeasonReview && document.querySelector('[data-view="records"].is-active')) window.renderSeasonReview();
     if (run === ppPickModelRun && window.deskOddsSnapshot) window.deskOddsSnapshot();
     if (run === ppPickModelRun && window.deskRecapPopup) setTimeout(() => window.deskRecapPopup(), 1500);
   }
@@ -42926,6 +42935,172 @@
     }
     window.deskRecapPopup = maybePopup;
     window.renderDeskRecap = render;
+    document.addEventListener('desk:view', (e) => { if (e.detail === 'records') render(); });
+  })();
+
+  // ---- Season in Review (Record) -----------------------------------------
+  // Your whole season across every league, from the real weekly results:
+  // titles and finishes off Sleeper's own bracket, record and all-play, the
+  // luckiest and unluckiest leagues, who scored for and against you all
+  // year, points left on the bench, best and worst weeks. Through the last
+  // finished week while the season is on; the full year once it is over.
+  (function initSeasonReview() {
+    const box = document.getElementById('rbSeason');
+    if (!box) return;
+    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const rec = (w, l, t) => `${w}-${l}${t ? '-' + t : ''}`;
+    const ord = (n) => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+    const hs = (id) => typeof sbHeadshotUrl === 'function' && id ? `<img class="rc-hs" src="${sbHeadshotUrl(id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '';
+    const pName = (dict, id) => { const p = dict[id]; return p ? (p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || id) : id; };
+    let open = true, token = 0;
+
+    function optimal(e, m, dict) {
+      const slots = (e.league.roster_positions || []).filter(x => x !== 'BN' && x !== 'IR' && x !== 'TAXI');
+      const pp = m.players_points || {};
+      const blocked = new Set([].concat(e.roster.reserve || [], e.roster.taxi || []));
+      const pool = (m.players || []).filter(id => id && id !== '0' && pp[id] != null && dict[id] && !blocked.has(id));
+      const used = new Set(); let tot = 0;
+      slots.slice().sort((a, b) => ((SB_SLOT_ELIGIBLE[a] || []).length - (SB_SLOT_ELIGIBLE[b] || []).length)).forEach(slot => {
+        const ok = SB_SLOT_ELIGIBLE[slot] || [];
+        let best = null;
+        pool.forEach(id => { if (!used.has(id) && ok.includes(dict[id].position) && (best == null || pp[id] > pp[best])) best = id; });
+        if (best != null) { used.add(best); tot += Number(pp[best]) || 0; }
+      });
+      return tot;
+    }
+
+    async function finishOf(e, lastWeek) {
+      const start = (e.league.settings && e.league.settings.playoff_week_start) || 15;
+      const me = e.roster.roster_id;
+      if (lastWeek < start) {
+        const o = window.ppTeamOdds ? window.ppTeamOdds(e, me) : null;
+        return { label: o && o.playoff != null ? (o.playoff >= 0.995 ? 'Clinched' : o.playoff <= 0.005 ? 'Out' : Math.round(o.playoff * 100) + '% playoffs') : 'Regular season', cls: o && o.playoff >= 0.995 ? 'is-live' : o && o.playoff <= 0.005 ? 'is-out' : '', pre: true };
+      }
+      let br = [];
+      try { br = (window.sleeperFetch ? await window.sleeperFetch(`/league/${e.league.league_id}/winners_bracket`) : []) || []; } catch (err) { br = []; }
+      const mine = br.filter(m => m && (m.t1 === me || m.t2 === me));
+      if (!mine.length) return { label: 'Missed playoffs', cls: 'is-out' };
+      const maxR = Math.max(...br.map(m => m.r || 1));
+      const place = br.find(m => m && m.p != null && (m.w === me || m.l === me));
+      if (place && place.w != null) {
+        const p = place.w === me ? place.p : place.p + 1;
+        if (p === 1) return { label: 'Champion', cls: 'is-champ', champ: true };
+        if (p === 2) return { label: 'Runner-up', cls: 'is-final' };
+        return { label: ord(p) + ' place', cls: '' };
+      }
+      const lost = mine.find(m => m.l === me);
+      if (lost) {
+        const from = maxR - (lost.r || 1);
+        return { label: from === 1 ? 'Lost in the semis' : from === 0 ? 'Runner-up' : 'Lost in round ' + (lost.r || 1), cls: from === 0 ? 'is-final' : 'is-out' };
+      }
+      return { label: 'Still alive', cls: 'is-live' };
+    }
+
+    async function render() {
+      const my = ++token;
+      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster);
+      if (!entries.length) { box.innerHTML = ''; return; }
+      const live = Number(window.__sleeperLiveWeek) || Number(entries[0].week) || 1;
+      const season = entries[0].league.season;
+      const liveFinal = !!(window.__ppLiveWeekFinal && window.__ppLiveWeekFinal[season + '_' + live]);
+      const lastWeek = liveFinal ? live : live - 1;
+      if (lastWeek < 1) { box.innerHTML = ''; return; }
+      const dict = window.sleeperGetPlayerDict ? await window.sleeperGetPlayerDict().catch(() => ({})) : {};
+      const rebuild = window.deskRebuildingSet ? window.deskRebuildingSet() : new Set();
+
+      const forP = {}, agP = {};
+      const addP = (map, id, pts, lg) => { const o = map[id] || (map[id] = { id, pts: 0, leagues: new Set() }); o.pts += pts; o.leagues.add(lg); };
+      const leagues = await Promise.all(entries.map(async (e) => {
+        const start = (e.league.settings && e.league.settings.playoff_week_start) || 15;
+        const me = e.roster.roster_id;
+        const L = { e, w: 0, l: 0, t: 0, apW: 0, apL: 0, pf: 0, opt: 0, best: null, worst: null, close: [0, 0], weeks: 0, contending: !rebuild.has(e.league.name) };
+        const pfBy = {};
+        for (let wk = 1; wk <= Math.min(lastWeek, start - 1); wk++) {
+          const ms = await sleeperGetWeekMatchups(e.league.league_id, wk).catch(() => []);
+          (ms || []).forEach(m => { pfBy[m.roster_id] = (pfBy[m.roster_id] || 0) + (Number(m.points) || 0); });
+          const mine = (ms || []).find(m => m.roster_id === me);
+          if (!mine || mine.matchup_id == null) continue;
+          const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
+          const pts = Number(mine.points) || 0, op = opp ? Number(opp.points) || 0 : null;
+          if (!pts && !op) continue;
+          L.weeks++; L.pf += pts; L.opt += Math.max(pts, optimal(e, mine, dict));
+          if (op != null) {
+            if (pts > op) L.w++; else if (pts < op) L.l++; else L.t++;
+            if (Math.abs(pts - op) < 5) L.close[pts > op ? 0 : 1]++;
+          }
+          const all = ms.map(m => Number(m.points) || 0).filter(x => x > 0);
+          L.apW += all.filter(x => x < pts).length; L.apL += all.filter(x => x > pts).length;
+          if (!L.best || pts > L.best.pts) L.best = { pts, wk };
+          if (!L.worst || pts < L.worst.pts) L.worst = { pts, wk };
+          (mine.starters || []).forEach(id => { const a = mine.players_points && mine.players_points[id]; if (id && id !== '0' && a != null) addP(forP, id, Number(a), e.league.name); });
+          if (opp) (opp.starters || []).forEach(id => { const a = opp.players_points && opp.players_points[id]; if (id && id !== '0' && a != null) addP(agP, id, Number(a), e.league.name); });
+        }
+        const pfs = Object.values(pfBy).sort((a, b) => b - a);
+        L.pfRank = 1 + pfs.filter(x => x > L.pf + 0.001).length; L.teams = pfs.length;
+        const g = L.w + L.l + L.t;
+        L.expW = L.apW + L.apL ? (L.apW / (L.apW + L.apL)) * g : 0;
+        L.luck = (L.w + L.t / 2) - L.expW;
+        L.finish = await finishOf(e, lastWeek);
+        L.pay = L.finish.champ && window.deskTitlePayout ? window.deskTitlePayout(e.league.league_id) : null;
+        return L;
+      }));
+      if (my !== token) return;
+
+      const sum = (k) => leagues.reduce((a, L) => a + (L[k] || 0), 0);
+      const titles = leagues.filter(L => L.finish.champ), finals = leagues.filter(L => L.finish.cls === 'is-final' || L.finish.champ);
+      const inPO = leagues.filter(L => !L.finish.pre && L.finish.label !== 'Missed playoffs');
+      const anyPO = leagues.some(L => !L.finish.pre);
+      const apPct = sum('apW') + sum('apL') ? sum('apW') / (sum('apW') + sum('apL')) : 0;
+      const eff = sum('opt') ? sum('pf') / sum('opt') : null;
+      const money = titles.reduce((a, L) => a + (Number(L.pay) || 0), 0);
+      const byLuck = leagues.filter(L => L.w + L.l).slice().sort((a, b) => b.luck - a.luck);
+      const bestWk = leagues.filter(L => L.best).sort((a, b) => b.best.pts - a.best.pts)[0];
+      const bench = leagues.slice().sort((a, b) => (b.opt - b.pf) - (a.opt - a.pf))[0];
+      const top = (map) => Object.values(map).sort((a, b) => b.pts - a.pts).slice(0, 5);
+      const plist = (arr) => `<ol class="rc-list rc-plist">${arr.map(o => `<li>${hs(o.id)}${esc(pName(dict, o.id))} <span class="cc-dim">&nbsp;${o.leagues.size} league${o.leagues.size === 1 ? '' : 's'}</span><span class="cc-num">${o.pts.toFixed(0)}</span></li>`).join('')}</ol>`;
+      const tone = (a, b) => a > b ? ' rc-win' : a < b ? ' rc-loss' : '';
+      const W = sum('w'), Lo = sum('l'), T = sum('t');
+      const rows = leagues.slice().sort((a, b) => {
+        const rank = (L) => L.finish.champ ? 0 : L.finish.cls === 'is-final' ? 1 : L.finish.cls === 'is-live' ? 2 : L.finish.label === 'Missed playoffs' ? 9 : 5;
+        return rank(a) - rank(b) || (b.w - b.l) - (a.w - a.l);
+      });
+
+      box.innerHTML = `
+        <section class="cc-league rc-wrap">
+          <div class="cc-league-head"><h2>Season in review <span class="cc-dim" style="font-size:13px;font-weight:500">${season}, through week ${lastWeek}</span></h2>
+            <span><button type="button" class="rc-toggle" data-sr-toggle>${open ? 'Hide' : 'Show'}</button></span></div>
+          <div class="cc-group"${open ? '' : ' hidden'}>
+            <div class="rc-tiles">
+              ${anyPO ? `<div class="rc-tile${titles.length ? ' rc-star' : ''}"><div class="rc-k">Titles</div><div class="rc-v">${titles.length}</div><div class="rc-s">${titles.length ? titles.map(L => esc(L.e.league.name)).join(', ') : finals.length + ' in the final'}</div></div>` : ''}
+              <div class="rc-tile"><div class="rc-k">Playoffs</div><div class="rc-v">${anyPO ? inPO.length : leagues.filter(L => L.finish.label === 'Clinched').length} <span style="font-size:14px;color:var(--muted)">of ${leagues.length}</span></div><div class="rc-s">${anyPO ? 'leagues made it' : 'clinched, ' + leagues.filter(L => /% playoffs/.test(L.finish.label)).length + ' still alive'}</div></div>
+              <div class="rc-tile${tone(W, Lo)}"><div class="rc-k">Regular season</div><div class="rc-v">${rec(W, Lo, T)}</div><div class="rc-s">every league</div></div>
+              <div class="rc-tile"><div class="rc-k">All-play</div><div class="rc-v">${Math.round(apPct * 100)}%</div><div class="rc-s">of every team, every week</div></div>
+              <div class="rc-tile"><div class="rc-k">Luck</div><div class="rc-v">${(() => { const x = sum('luck'); return (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1); })()}</div><div class="rc-s">wins over what your scores earned</div></div>
+              <div class="rc-tile"><div class="rc-k">Lineups</div><div class="rc-v">${eff != null ? Math.round(eff * 100) + '%' : '—'}</div><div class="rc-s">of the best possible, ${Math.round(sum('opt') - sum('pf'))} pts left on benches</div></div>
+              <div class="rc-tile"><div class="rc-k">Close games</div><div class="rc-v">${rec(leagues.reduce((a, L) => a + L.close[0], 0), leagues.reduce((a, L) => a + L.close[1], 0))}</div><div class="rc-s">decided by under 5</div></div>
+              ${money ? `<div class="rc-tile rc-win"><div class="rc-k">Winnings</div><div class="rc-v">$${money.toLocaleString()}</div><div class="rc-s">from titles</div></div>` : ''}
+            </div>
+            <table class="sr-table"><thead><tr><th>League</th><th>${anyPO ? 'Finish' : 'Playoffs'}</th><th>Record</th><th>Points</th><th>All-play</th><th>Luck</th><th>Best week</th></tr></thead><tbody>
+              ${rows.map(L => `<tr${L.contending ? '' : ' class="sr-rebuild"'}><td>${esc(L.e.league.name)}</td><td><span class="sr-fin ${L.finish.cls}">${L.finish.label}</span></td><td>${rec(L.w, L.l, L.t)}</td><td>${L.pfRank ? ord(L.pfRank) + ' of ' + L.teams : '—'}</td><td>${L.apW + L.apL ? Math.round(L.apW / (L.apW + L.apL) * 100) + '%' : '—'}</td><td class="${L.luck > 0.5 ? 'sr-pos' : L.luck < -0.5 ? 'sr-neg' : ''}">${L.luck >= 0 ? '+' : '−'}${Math.abs(L.luck).toFixed(1)}</td><td>${L.best ? L.best.pts.toFixed(1) + ' <span class="cc-dim">wk ' + L.best.wk + '</span>' : '—'}</td></tr>`).join('')}
+            </tbody></table>
+            <div class="rc-grid">
+              <div><div class="pp-scen-label">Your MVPs (points started for you)</div>${plist(top(forP))}</div>
+              <div><div class="pp-scen-label">Your killers (points scored against you)</div>${plist(top(agP))}</div>
+              <div><div class="pp-scen-label">The year in a few lines</div><ul class="rc-list">
+                ${byLuck[0] && byLuck[0].luck > 0.5 ? `<li>Luckiest: <b>${esc(byLuck[0].e.league.name)}</b>, ${byLuck[0].luck.toFixed(1)} more wins than your scores earned.</li>` : ''}
+                ${byLuck.length && byLuck[byLuck.length - 1].luck < -0.5 ? `<li>Unluckiest: <b>${esc(byLuck[byLuck.length - 1].e.league.name)}</b>, ${Math.abs(byLuck[byLuck.length - 1].luck).toFixed(1)} wins short.</li>` : ''}
+                ${bestWk ? `<li>Best week: <b>${bestWk.best.pts.toFixed(1)}</b> in ${esc(bestWk.e.league.name)}, week ${bestWk.best.wk}.</li>` : ''}
+                ${bench && bench.opt - bench.pf > 0 ? `<li>Most left on the bench: <b>${esc(bench.e.league.name)}</b>, ${Math.round(bench.opt - bench.pf)} pts.</li>` : ''}
+              </ul></div>
+            </div>
+            <p class="pp-note">Regular-season weeks only for records, all-play and luck. Luck is your wins against the wins your weekly scores would have earned against the whole league. Finishes come from Sleeper's playoff bracket. Greyed rows are leagues you have marked as rebuilding.</p>
+          </div>
+        </section>`;
+    }
+    box.addEventListener('click', (e) => {
+      if (e.target.closest('[data-sr-toggle]')) { open = !open; render(); }
+    });
+    window.renderSeasonReview = render;
     document.addEventListener('desk:view', (e) => { if (e.detail === 'records') render(); });
   })();
 
