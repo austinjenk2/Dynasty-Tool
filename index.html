@@ -3235,6 +3235,7 @@
   .settings-panel + .settings-panel { margin-top: 16px; }
   /* ---- Press Box: your matchups, live ------------------------------- */
   /* The Slate: matchups on the left, the play-by-play on the right. */
+  .sb-pbp-left { margin-top: 18px; }
   .sb-live-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 30%); gap: 14px; align-items: start; }
   /* Grid View sizes itself to the cards: the most cards in any one group
      sets how many columns the matchups need (1-3), and the play-by-play
@@ -7103,7 +7104,7 @@
         </div>
       <aside class="gc-feed-col sb-feed-col" id="sbFeedCol">
         <div class="sbl-box" id="sbLiveBox" hidden></div>
-        <div class="gc-panel-head">
+        <div id="sbPbp"><div class="gc-panel-head">
           <span class="gc-panel-title">Play By Play</span>
           <span class="ww-toggle-group" id="gcFeedFilter">
             <span class="ww-toggle active" data-gc-feed="all">Every play</span>
@@ -7112,7 +7113,7 @@
           </span>
         </div>
         <div class="gc-panel-sub" id="gcFeedSub">Newest first, every game at once.</div>
-        <div class="gc-feed" id="gcFeed"><div class="ld-loading">Loading plays&hellip;</div></div>
+        <div class="gc-feed" id="gcFeed"><div class="ld-loading">Loading plays&hellip;</div></div></div>
       </aside>
         </div>
 
@@ -33496,7 +33497,15 @@
       // Scored in this league's settings, not on the house line: the same
       // catch is worth 1.0 more in full PPR than in half, and this league
       // is the one whose matchup is being decided.
-      const pts = sbCustomScoreFor(stats, e.league.scoring_settings) || 0;
+      // A play's stats do not say the catch was a tight end's, so a league
+      // with a TE premium has it added here.
+      const sc = e.league.scoring_settings || {};
+      let pst = stats;
+      if (sc.bonus_rec_te && stats && stats.rec && stats.bonus_rec_te == null) {
+        const pos = ((window.__sleeperPlayerDict || {})[playerId] || {}).position;
+        if (pos === 'TE') pst = Object.assign({}, stats, { bonus_rec_te: stats.rec });
+      }
+      const pts = sbCustomScoreFor(pst, sc) || 0;
       let st = state;
       if (since) {
         // sbSwingFor treats state.margin as the margin BEFORE the play, so
@@ -44102,7 +44111,7 @@
       let fitQueued = false;
       new MutationObserver(() => {
         if (fitQueued) return; fitQueued = true;
-        requestAnimationFrame(() => { fitQueued = false; window.deskSlateFit(sbGridEl); });
+        requestAnimationFrame(() => { fitQueued = false; window.deskSlateFit(sbGridEl); if (window.deskPlacePbp) window.deskPlacePbp(); });
       }).observe(sbGridEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }
     window.deskSlateAnimate = (grid) => {
@@ -44144,7 +44153,7 @@
     // points in that league and which side he is on. A Brissett-to-Flowers
     // completion where you have Flowers and your opponent has Brissett is
     // two chips: Flowers green, Brissett red.
-    const seenPlays = new Set();
+    const seenPlays = new Set(), recentSig = new Map();
     let primed = false;
     const liveFlash = {};   // eventId -> {html, until}
     function nameOf(id) {
@@ -44183,9 +44192,25 @@
     }
     function announce(rows) {
       const now = Date.now(), fresh = [];
+      // ESPN revises a play after the fact (a tackler's name, corrected
+      // yards, a new timestamp), and each revision reads as a new play. So a
+      // play counts as already announced if any of these matches one that
+      // was: its sequence number in that game, its quarter and clock and
+      // players, or the very same players and stat line in the last ten
+      // minutes.
       rows.forEach(r => {
-        const k = gcPlayKey(r.game, r.play);
-        if (!seenPlays.has(k)) { seenPlays.add(k); fresh.push(r); }
+        if (!r || !r.game || !r.play) return;
+        const ev = r.game.eventId, pl = r.play;
+        const ids = (r.players || []).filter(x => x && x.id).map(x => x.id).sort().join(',');
+        const sig = (r.players || []).filter(x => x && x.id).map(x => x.id + ':' + JSON.stringify(x.stats || {})).sort().join(';');
+        const keys = [gcPlayKey(r.game, pl)];
+        if (pl.seq) keys.push(ev + '|s|' + pl.seq);
+        if (pl.period && pl.clock && ids) keys.push(ev + '|c|' + pl.period + '|' + pl.clock + '|' + ids);
+        const sk = ev + '|x|' + sig;
+        const dup = keys.some(k => seenPlays.has(k)) || (sig && recentSig.has(sk) && now - recentSig.get(sk) < 600000);
+        keys.forEach(k => seenPlays.add(k));
+        if (sig) recentSig.set(sk, now);
+        if (!dup) fresh.push(r);
       });
       // The first read of the day is history, not news.
       if (!primed) { primed = true; return; }
@@ -44241,6 +44266,22 @@
         ${flashing ? `<div class="sbl-chips">${fl.html}</div>` : ''}
       </div>`;
     }
+    // With only a few leagues the matchups end high on the left while the
+    // Live box runs long on the right, which pushed the play-by-play below
+    // the fold under an empty left side. Then it moves under the matchups.
+    function placePbp() {
+      const pbp = document.getElementById('sbPbp'), col = document.getElementById('sbFeedCol');
+      const main = col && col.parentElement && col.parentElement.querySelector('.sb-live-main');
+      if (!pbp || !main) return;
+      const live = document.getElementById('sbLiveBox');
+      const liveH = live && !live.hidden ? live.offsetHeight : 0;
+      const grid = document.getElementById('sbGrid');
+      const mainH = grid ? grid.getBoundingClientRect().bottom - main.getBoundingClientRect().top : main.offsetHeight;
+      const left = liveH > 0 && liveH - mainH > 260;
+      if (left && pbp.parentElement !== main) { main.appendChild(pbp); pbp.classList.add('sb-pbp-left'); }
+      else if (!left && pbp.parentElement !== col) { col.appendChild(pbp); pbp.classList.remove('sb-pbp-left'); }
+    }
+    window.deskPlacePbp = placePbp;
     function drawLiveBox() {
       const box = document.getElementById('sbLiveBox');
       if (!box) return;
@@ -44249,7 +44290,7 @@
       // goes away until something kicks off.
       const layout = box.closest('.sb-live-layout');
       if (layout) layout.classList.toggle('sb-no-live', !games.length);
-      if (!games.length) { box.hidden = true; return; }
+      if (!games.length) { box.hidden = true; placePbp(); return; }
       const now = Date.now(), lastByGame = {};
       (window.__gcFeedRows || []).forEach(r => { if (r.game && !lastByGame[r.game.eventId]) lastByGame[r.game.eventId] = r.play && r.play.text; });
       box.hidden = false;
@@ -44258,6 +44299,7 @@
         const f = liveFlash[id];
         if (f.until > now && !f.timer) f.timer = setTimeout(() => { f.timer = null; drawLiveBox(); }, f.until - now + 50);
       });
+      placePbp();
     }
     window.deskDrawLiveBox = drawLiveBox;
 
