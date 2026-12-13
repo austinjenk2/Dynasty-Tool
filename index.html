@@ -1093,6 +1093,13 @@
   /* How many of this week's matchups you actually win -- the shape behind
      "projected 8.4-5.6", which is an average of a thing that only ever
      comes out whole. */
+  /* Top row: Projected record, Favored to win, Currently winning.
+     Points vs opponents and Schedule luck stay in the markup (the code
+     still writes them) but are not shown. */
+  #sbStatPts, #sbStatOptimalDivider, #sbStatLuckDivider, #sbStatLuck, .sb-first-divider { display: none !important; }
+  .sb-swing .sb-stat-value { font-size: 22px; }
+  .sb-swing .sb-swing-lg { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; margin-left: auto; margin-right: auto; }
+  .sb-stat-divider[hidden], .sb-swing[hidden] { display: none; }
   .sb-haul { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 11px 14px 12px; margin-top: 10px; }
   .sb-haul-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
   .sb-haul-k { font-size: 9px; font-weight: 800; letter-spacing: 0.7px; color: var(--faint); }
@@ -3239,7 +3246,43 @@
      heading and score line only repeated the card: straight to lineups. */
   .sb-gridview .sb-grid .sb-exp-header, .sb-gridview .sb-grid .sb-exp-scoreline { display: none; }
   .sb-live-main { min-width: 0; }
-  .sb-feed-col .gc-feed { max-height: calc(100vh - 150px); }
+  .sb-feed-col .gc-feed { max-height: 250px; }
+  .sb-live-layout.sb-no-live { grid-template-columns: 1fr !important; }
+  .sb-live-layout.sb-no-live > .sb-feed-col { display: none; }
+  /* ---- Live box (top of the Slate's right column) ---- */
+  .sbl-box { background: #15171c; border: 1px solid #2a2d35; border-radius: 12px; overflow: hidden; margin-bottom: 14px; color: #e7e9ee; }
+  .sbl-head { padding: 10px 14px; font-weight: 700; font-size: 15px; border-bottom: 1px solid #2a2d35; }
+  .sbl-head span { color: #6b7180; font-weight: 500; margin-left: 4px; }
+  .sbl-row { padding: 9px 14px 8px; border-bottom: 1px solid #23262d; cursor: pointer; position: relative; transition: background .4s; }
+  .sbl-row:last-child { border-bottom: 0; }
+  .sbl-row:hover { background: #1b1e24; }
+  .sbl-row.is-flash { background: #20232a; }
+  .sbl-top { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sbl-tm { font-weight: 600; } .sbl-sc { font-weight: 700; margin-right: 6px; }
+  .sbl-pos { color: #f5b942; font-size: 10px; vertical-align: 2px; margin: 0 1px; }
+  .sbl-clk { color: #7c8290; } .sbl-dd { margin-left: 4px; overflow: hidden; text-overflow: ellipsis; }
+  .sbl-rz .sbl-dd { color: #f87171; }
+  .sbl-field { position: relative; display: flex; align-items: center; height: 18px; margin: 6px 0 3px; border-radius: 3px; background: #1d2027; font-size: 10.5px; font-weight: 700; }
+  .sbl-ez { width: 44px; text-align: center; color: #8b91a0; z-index: 1; }
+  .sbl-ez.is-pos { color: #f5b942; }
+  .sbl-yds { position: relative; flex: 1; height: 100%; background-image: repeating-linear-gradient(to right, transparent 0, transparent calc(10% - 1px), #2b2f38 calc(10% - 1px), #2b2f38 10%); }
+  .sbl-drive { position: absolute; top: 0; bottom: 0; background: rgba(245,185,66,.16); }
+  .sbl-ball { position: absolute; top: 1px; bottom: 1px; width: 3px; margin-left: -1px; background: #f5b942; border-radius: 1px; }
+  .sbl-ball::after { content: ''; position: absolute; top: 4px; border: 4px solid transparent; }
+  .sbl-ball.r::after { left: 3px; border-left-color: #f5b942; } .sbl-ball.l::after { right: 3px; border-right-color: #f5b942; }
+  .sbl-ltg { position: absolute; top: -3px; bottom: -3px; width: 1.5px; background: #d4a63a; opacity: .8; }
+  .sbl-last { font-size: 11.5px; color: #9aa0ad; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .sbl-last b { color: #7c8290; font-weight: 500; margin-right: 5px; }
+  .sbl-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+  .sbl-chip, .lv-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: #fff; animation: sblIn .45s cubic-bezier(.2,.9,.25,1.2); }
+  .sbl-chip img, .lv-chip img { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; background: rgba(255,255,255,.15); }
+  .sbl-chip.for, .lv-chip.for { background: #166534; } .sbl-chip.against, .lv-chip.against { background: #991b1b; }
+  .sbl-chip i, .lv-chip i { font-style: normal; font-weight: 800; }
+  @keyframes sblIn { from { transform: translateY(6px) scale(.9); opacity: 0; } to { transform: none; opacity: 1; } }
+  .lv-pop.multi, .lv-pop.multi.for, .lv-pop.multi.against { flex-direction: column; align-items: flex-start; gap: 5px; background: transparent; box-shadow: none; padding: 0; }
+  .lv-pop .lv-pop-play { font-size: 11px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lv-pop .lv-pop-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  @media (prefers-reduced-motion: reduce) { .sbl-chip, .lv-chip { animation: none; } }
   .sb-feed-col .gc-panel-head { flex-wrap: wrap; gap: 6px; }
   .sb-feed-col .ww-toggle { padding-left: 8px; padding-right: 8px; }
   @media (max-width: 1100px) { .sb-live-layout { grid-template-columns: 1fr; } .sb-feed-col { position: static; } }
@@ -3262,6 +3305,11 @@
   .sb-card-v2 .sb-card-bar { grid-area: bar; margin: 8px 0 6px; }
   .sb-card-v2 .sb-card-score { grid-area: score; display: flex; justify-content: space-between; text-align: left; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .sb-card-v2 .sb-score-mine, .sb-card-v2 .sb-score-theirs { font-family: inherit; font-size: 13.5px; color: var(--ink); }
+  .sb-card-v2 .sb-score-v3 { display: grid; grid-template-columns: auto 1fr 1fr auto; align-items: baseline; gap: 6px; }
+  .sb-card-v2 .sb-score-v3 .sb-score-mine, .sb-card-v2 .sb-score-v3 .sb-score-theirs { font-size: 15px; font-weight: 700; }
+  .sb-proj3 { font-size: 15px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+  .sb-proj3 small { font-size: 10px; font-weight: 600; color: var(--faint); margin-left: 3px; }
+  .sb-proj3.is-lead { color: #15803d; } .sb-proj3.is-trail { color: #b91c1c; }
   .sb-card-v2.is-open { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy); }
   .sb-card-v2.is-up { border-color: #16a34a; box-shadow: 0 0 0 2px rgba(22,163,74,.25); }
   .sb-card-v2.is-down { border-color: #dc2626; box-shadow: 0 0 0 2px rgba(220,38,38,.22); }
@@ -6696,7 +6744,7 @@
             <div class="sb-stat-value sb-green">99%</div>
             <div class="sb-stat-label">OF OPTIMAL STARTED</div>
           </div>
-          <div class="sb-stat-divider"></div>
+          <div class="sb-stat-divider sb-first-divider"></div>
           <div class="sb-stat" id="sbStatRecord">
             <div class="sb-stat-value" id="sbStatRecordValue">0.0  -  0.0</div>
             <div class="sb-stat-label">PROJECTED RECORD</div>
@@ -6711,6 +6759,10 @@
             <div class="sb-stat-value" id="sbStatCurrentWinsValue">0 of 0</div>
             <div class="sb-stat-label">CURRENTLY WINNING</div>
           </div>
+          <div class="sb-stat-divider sb-swing-div" hidden></div>
+          <div class="sb-stat sb-swing" id="sbStatSwingA" hidden></div>
+          <div class="sb-stat-divider sb-swing-div" hidden></div>
+          <div class="sb-stat sb-swing" id="sbStatSwingB" hidden></div>
           <div class="sb-stat-divider" id="sbStatLuckDivider"></div>
           <div class="sb-stat" id="sbStatLuck">
             <div class="sb-stat-value" id="sbStatLuckValue">&plusmn;0.00</div>
@@ -6959,6 +7011,7 @@
         </div>
         </div>
       <aside class="gc-feed-col sb-feed-col" id="sbFeedCol">
+        <div class="sbl-box" id="sbLiveBox" hidden></div>
         <div class="gc-panel-head">
           <span class="gc-panel-title">Play By Play</span>
           <span class="ww-toggle-group" id="gcFeedFilter">
@@ -29977,6 +30030,7 @@
     if (run === ppPickModelRun && typeof onDone === 'function') onDone();
     if (run === ppPickModelRun && window.__ppScenRender) window.__ppScenRender();
     if (run === ppPickModelRun && window.deskDrawTiers) window.deskDrawTiers();
+    if (run === ppPickModelRun && window.deskSlateSwings) window.deskSlateSwings();
     if (run === ppPickModelRun && window.deskOddsSnapshot) window.deskOddsSnapshot();
     if (run === ppPickModelRun && window.deskRecapPopup) setTimeout(() => window.deskRecapPopup(), 1500);
   }
@@ -34201,6 +34255,7 @@
     ]);
     const sorted = gcSortGames(games);
     window.__gcSortedGames = sorted;
+    if (window.deskDrawLiveBox) window.deskDrawLiveBox();
 
     // An opened game that is no longer on the slate closes itself.
     if (window.__gcOpenEventId && !sorted.some(g => g.eventId === window.__gcOpenEventId)) {
@@ -35172,13 +35227,15 @@
           </div>
           <div class="sb-card-pct lv-pct ${pctTone}" data-lv-pct>${pctShown == null ? '&mdash;' : `${pctShown}<small>%</small>`}</div>
           <div class="sb-card-bar lv-bar"><i data-lv-bar style="width:${pctShown == null ? 50 : pctShown}%"></i></div>
-          <div class="sb-card-score"><span><b class="sb-score-mine">${myMatchup ? myPts.toFixed(1) : '&mdash;'}</b> <span class="sb-score-proj">${hasData ? 'proj ' + headlineMine.toFixed(1) : ''}</span></span><span><span class="sb-score-proj">${hasData ? 'proj ' + headlineTheirs.toFixed(1) : ''}</span> <b class="sb-score-theirs">${oppMatchup ? oppPts.toFixed(1) : '&mdash;'}</b></span></div>
+          <div class="sb-card-score sb-score-v3"><b class="sb-score-mine">${myMatchup ? myPts.toFixed(1) : '&mdash;'}</b><span class="sb-proj3 ${hasData ? (headlineMine >= headlineTheirs ? 'is-lead' : 'is-trail') : ''}">${hasData ? headlineMine.toFixed(1) + '<small>proj</small>' : ''}</span><span class="sb-proj3 ${hasData ? (headlineTheirs > headlineMine ? 'is-lead' : 'is-trail') : ''}">${hasData ? headlineTheirs.toFixed(1) + '<small>proj</small>' : ''}</span><b class="sb-score-theirs">${oppMatchup ? oppPts.toFixed(1) : '&mdash;'}</b></div>
           <span class="lv-delta" data-lv-delta></span>
           <div class="lv-pop" data-lv-pop></div>
         </div>`;
     }).join('');
     if (!override && window.deskSlateAnimate) window.deskSlateAnimate(sbGrid);
     if (window.deskSlateFit) window.deskSlateFit(sbGrid);
+    if (window.deskDrawLiveBox) window.deskDrawLiveBox();
+    if (window.deskSlateSwings) window.deskSlateSwings();
 
     const ptsValue = document.getElementById('sbStatPtsValue');
     const ptsLabel = document.getElementById('sbStatPtsLabel');
@@ -43106,13 +43163,6 @@
           if (pctEl) countTo(pctEl, prev, pct);
           const up = pct > prev;
           glowUntil[id] = { cls: up ? 'is-up' : 'is-down', delta: `${up ? '+' : '−'}${Math.abs(Math.round(pct) - Math.round(prev))}%`, dcls: up ? 'up' : 'down', until: now + 4000 };
-          const play = latestPlayFor(id);
-          if (play) {
-            announced[id] = play.key;
-            const shot = play.id && typeof sbHeadshotUrl === 'function' ? sbHeadshotUrl(play.id) : '';
-            popUntil[id] = { cls: play.pts >= 0 ? 'for' : 'against', until: now + 7000,
-              html: `${shot ? `<img src="${shot}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="lv-pop-txt"><b>${esc(play.name)}</b><span>${esc(play.did)}</span></span><span class="lv-pop-pts">${play.pts >= 0 ? '+' : '−'}${Math.abs(play.pts).toFixed(1)}</span>` };
-          }
         }
         // A glow or pop-up that is still running carries over a rebuild.
         const g = glowUntil[id];
@@ -43130,9 +43180,191 @@
       });
     };
 
-    // New plays arrived in the feed: redraw the Slate (at most every 15
-    // seconds) so its numbers, and their animations, follow the plays.
+    // ---- Plays that scored for someone ----------------------------------
+    // Every player on a play who counts in one of your matchups, with his
+    // points in that league and which side he is on. A Brissett-to-Flowers
+    // completion where you have Flowers and your opponent has Brissett is
+    // two chips: Flowers green, Brissett red.
+    const seenPlays = new Set();
+    let primed = false;
+    const liveFlash = {};   // eventId -> {html, until}
+    function nameOf(id) {
+      const p = (window.__sleeperPlayerDict || {})[id] || {};
+      return p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || p.last_name || id;
+    }
+    function chip(cls, id, pts, tag) {
+      const shot = id && typeof sbHeadshotUrl === 'function' ? sbHeadshotUrl(id) : '';
+      return `<span class="${tag} ${pts >= 0 ? 'for' : 'against'}">${shot ? `<img src="${shot}" alt="" onerror="this.style.visibility='hidden'">` : ''}${esc(nameOf(id))} <i>${pts >= 0 ? '+' : '−'}${Math.abs(pts).toFixed(1)}</i></span>`;
+    }
+    function playParts(row) {
+      const byLeague = {}, byPlayer = {};
+      (row.players || []).forEach(pl => {
+        if (!pl || !pl.id || !pl.stats) return;
+        let imp = [];
+        try { imp = sbPlayImpact(pl.id, pl.stats) || []; } catch (e) { imp = []; }
+        imp.forEach(i => {
+          if (!i.pts) return;
+          const signed = i.onMySide ? i.pts : -i.pts;
+          (byLeague[i.leagueId] = byLeague[i.leagueId] || []).push({ id: pl.id, pts: signed });
+          // In the game row: one chip per player, his points as you feel
+          // them across every league (for minus against).
+          byPlayer[pl.id] = (byPlayer[pl.id] || 0) + signed;
+        });
+      });
+      return { byLeague, byPlayer };
+    }
+    function popCard(leagueId, now) {
+      const pp = popUntil[leagueId];
+      if (!pp || pp.until <= now) return;
+      document.querySelectorAll(`#sbGrid .sb-card-v2[data-sleeper-league-id="${leagueId}"] [data-lv-pop]`).forEach(pop => {
+        pop.className = 'lv-pop ' + pp.cls; pop.innerHTML = pp.html;
+        requestAnimationFrame(() => pop.classList.add('show'));
+        clearTimeout(pop.__t); pop.__t = setTimeout(() => pop.classList.remove('show'), pp.until - now);
+      });
+    }
+    function announce(rows) {
+      const now = Date.now(), fresh = [];
+      rows.forEach(r => {
+        const k = gcPlayKey(r.game, r.play);
+        if (!seenPlays.has(k)) { seenPlays.add(k); fresh.push(r); }
+      });
+      // The first read of the day is history, not news.
+      if (!primed) { primed = true; return; }
+      // Oldest first, so where two plays land in one tick the newer wins.
+      fresh.reverse().forEach(r => {
+        const { byLeague, byPlayer } = playParts(r);
+        const text = (r.play && r.play.text) || '';
+        Object.keys(byLeague).forEach(lid => {
+          const parts = byLeague[lid];
+          const net = parts.reduce((a, x) => a + x.pts, 0);
+          popUntil[lid] = { cls: 'multi ' + (net >= 0 ? 'for' : 'against'), until: now + 8000,
+            title: text, html: `<span class="lv-pop-chips">${parts.map(x => chip('', x.id, x.pts, 'lv-chip')).join('')}</span>` };
+          popCard(lid, now);
+        });
+        const ids = Object.keys(byPlayer);
+        if (ids.length && r.game) liveFlash[r.game.eventId] = { until: now + 8000, html: ids.map(id => chip('', id, byPlayer[id], 'sbl-chip')).join('') };
+      });
+    }
+
+    // ---- Live box -------------------------------------------------------
+    // Every game being played: score, clock, down and distance, where the
+    // ball is, and the last play. Away team on the left, as in the score.
+    function spotOf(g) {
+      // Field position 0-100 from the away goal line.
+      const m = /at\s+([A-Z]{2,3})\s+(\d{1,2})/.exec(g.downDistance || '');
+      if (m) {
+        const yd = Number(m[2]);
+        if (yd === 50) return 50;
+        const fix = (a) => (typeof ESPN_TEAM_ABBR_FIX !== 'undefined' && ESPN_TEAM_ABBR_FIX[a]) || a;
+        const side = fix(m[1]);
+        if (side === g.away.abbr || m[1] === g.away.abbr) return yd;
+        if (side === g.home.abbr || m[1] === g.home.abbr) return 100 - yd;
+      }
+      return null;
+    }
+    function liveRow(g, lastText, now) {
+      const awayHas = g.possession && g.possession === g.away.id, homeHas = g.possession && g.possession === g.home.id;
+      const dot = '<span class="sbl-pos">&#9679;</span>';
+      const clock = `Q${g.period || ''} ${g.clock || ''}`;
+      const spot = spotOf(g);
+      let field = '';
+      if (spot != null && (awayHas || homeHas)) {
+        const dir = awayHas ? 1 : -1;
+        const ltg = g.distance ? Math.max(0, Math.min(100, spot + dir * g.distance)) : null;
+        const a = Math.min(spot, ltg != null ? ltg : spot), b = Math.max(spot, ltg != null ? ltg : spot);
+        field = `<span class="sbl-drive" style="left:${a}%;width:${b - a}%"></span><span class="sbl-ball ${dir > 0 ? 'r' : 'l'}" style="left:${spot}%"></span>${ltg != null ? `<span class="sbl-ltg" style="left:${ltg}%"></span>` : ''}`;
+      }
+      const fl = liveFlash[g.eventId], flashing = fl && fl.until > now;
+      return `<div class="sbl-row${g.isRedZone ? ' sbl-rz' : ''}${flashing ? ' is-flash' : ''}" data-sbl-event="${esc(g.eventId)}">
+        <div class="sbl-top"><span class="sbl-tm">${esc(g.away.abbr)}</span>${awayHas ? dot : ''}<span class="sbl-sc">${g.away.score != null ? g.away.score : ''}</span><span class="sbl-tm">${esc(g.home.abbr)}</span>${homeHas ? dot : ''}<span class="sbl-sc">${g.home.score != null ? g.home.score : ''}</span><span class="sbl-clk">${esc(clock)}</span><span class="sbl-dd">${esc(g.downDistance || '')}</span></div>
+        <div class="sbl-field"><span class="sbl-ez${awayHas ? ' is-pos' : ''}">${esc(g.away.abbr)}</span><span class="sbl-yds">${field}</span><span class="sbl-ez${homeHas ? ' is-pos' : ''}">${esc(g.home.abbr)}</span></div>
+        <div class="sbl-last"><b>${esc(clock)}</b>${esc(lastText || g.lastPlay || '')}</div>
+        ${flashing ? `<div class="sbl-chips">${fl.html}</div>` : ''}
+      </div>`;
+    }
+    function drawLiveBox() {
+      const box = document.getElementById('sbLiveBox');
+      if (!box) return;
+      const games = (window.__gcSortedGames || []).filter(g => g.state === 'in');
+      // No game on: the matchups take the whole width and the plays column
+      // goes away until something kicks off.
+      const layout = box.closest('.sb-live-layout');
+      if (layout) layout.classList.toggle('sb-no-live', !games.length);
+      if (!games.length) { box.hidden = true; return; }
+      const now = Date.now(), lastByGame = {};
+      (window.__gcFeedRows || []).forEach(r => { if (r.game && !lastByGame[r.game.eventId]) lastByGame[r.game.eventId] = r.play && r.play.text; });
+      box.hidden = false;
+      box.innerHTML = `<div class="sbl-head">Live<span>${games.length}</span></div>` + games.map(g => liveRow(g, lastByGame[g.eventId], now)).join('');
+      Object.keys(liveFlash).forEach(id => {
+        const f = liveFlash[id];
+        if (f.until > now && !f.timer) f.timer = setTimeout(() => { f.timer = null; drawLiveBox(); }, f.until - now + 50);
+      });
+    }
+    window.deskDrawLiveBox = drawLiveBox;
+
+    // ---- This week's biggest swings (top stats row) ---------------------
+    // For each league on the Slate: how far a win against a loss moves your
+    // playoff odds and your bye odds. In the playoffs, your title odds
+    // instead (a loss ends it, so the swing is the title odds if you win).
+    function swingsFor(entry, winPct) {
+      const m = (window.__ppPickModel || {})[entry.league.league_id], cur = m && m.current;
+      const me = entry.roster && entry.roster.roster_id;
+      const start = (entry.league.settings && entry.league.settings.playoff_week_start) || 15;
+      const out = { name: entry.league.name, playoffs: Number(entry.week) >= start };
+      if (out.playoffs) {
+        const t = cur && cur.titleProb ? cur.titleProb[me] : null;
+        const pw = winPct > 0 ? winPct / 100 : null;
+        if (t != null && pw) out.title = Math.min(1, t / pw);
+        return out;
+      }
+      if (!cur) return out;
+      if (cur.ifWinProb && cur.ifLossProb && cur.ifWinProb[me] != null && cur.ifLossProb[me] != null) {
+        out.playoff = cur.ifWinProb[me] - cur.ifLossProb[me];
+      }
+      if (cur.byeSlots && cur.nextCombos && cur.games && cur.games[0]) {
+        const g0 = cur.games[0].games, j = g0.findIndex(g => g.a === me || g.b === me);
+        if (j >= 0) {
+          const side = g0[j].a === me ? 0 : 1;
+          const P = (sd) => { let n = 0, h = 0; cur.nextCombos.forEach(c => { if (c.sides[j] === sd) { n += c.n; h += c.n * ((c.bye || {})[me] || 0); } }); return n ? h / n : null; };
+          const bw = P(side), bl = P(1 - side);
+          if (bw != null && bl != null) out.bye = bw - bl;
+        }
+      }
+      return out;
+    }
+    window.deskSlateSwings = () => {
+      const cards = Array.from(document.querySelectorAll('#sbGrid .sb-card-v2[data-sleeper-league-id]'));
+      const rows = cards.map(c => {
+        const e = (window.sleeperLeagueData || {})[c.dataset.sleeperLeagueId];
+        return e && e.league && e.roster ? swingsFor(e, Number(c.dataset.winpct)) : null;
+      }).filter(Boolean);
+      const best = (k) => rows.filter(r => r[k] != null && r[k] > 0.005).sort((a, b) => b[k] - a[k]);
+      const inPlayoffs = rows.length && rows.filter(r => r.playoffs).length >= rows.length / 2;
+      const picks = inPlayoffs
+        ? best('title').slice(0, 2).map((r, i) => [r, 'title', i ? 'NEXT BIGGEST TITLE SWING' : 'BIGGEST TITLE SWING'])
+        : [[best('playoff')[0], 'playoff', 'BIGGEST PLAYOFF SWING'], [best('bye')[0], 'bye', 'BIGGEST BYE SWING']];
+      ['sbStatSwingA', 'sbStatSwingB'].forEach((id, i) => {
+        const el = document.getElementById(id), div = el && el.previousElementSibling;
+        if (!el) return;
+        const p = picks[i], r = p && p[0];
+        el.hidden = !r; if (div) div.hidden = !r;
+        if (!r) return;
+        el.innerHTML = `<div class="sb-stat-value">${Math.round(r[p[1]] * 100)}%</div><div class="sb-stat-label">${p[2]}</div><span class="sb-swing-lg" title="${esc(r.name)}">${esc(r.name)}</span>`;
+      });
+    };
+    document.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-sbl-event]');
+      if (!row) return;
+      window.__gcOpenEventId = row.dataset.sblEvent;
+      if (window.deskShow) window.deskShow('gamecast');
+    });
+
+    // New plays arrived in the feed: pop them at once on the cards and in
+    // the Live box, then redraw the Slate (at most every 15 seconds) so
+    // its numbers, and their animations, follow the plays.
     window.deskLiveTick = async () => {
+      try { announce(window.__gcFeedRows || []); } catch (e) {}
+      drawLiveBox();
       const slate = document.querySelector('[data-view="lineups"]');
       if (!slate || !slate.classList.contains('is-active') || busy) return;
       if (!window.renderRealScoreboard || Date.now() - lastSlate < 15000) return;
