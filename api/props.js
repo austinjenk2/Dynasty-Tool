@@ -175,6 +175,13 @@ function merge(rows) {
   };
 }
 
+// The stored lines for a week, merged, for the MCP server's engine.
+export async function readWeekProps(season, week) {
+  const store = db();
+  if (!store) return null;
+  return merge(await store.snapshots(season, week));
+}
+
 // ---- Sleeper -------------------------------------------------------------
 async function nflState() {
   const r = await fetch('https://api.sleeper.app/v1/state/nfl');

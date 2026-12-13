@@ -7,6 +7,7 @@
 // what the browser normally would: Sleeper requests, caches, and the
 // handful of globals the page code reads.
 import { createSimEngine } from './sim.generated.js';
+import { readWeekProps } from '../props.js';
 
 const SLEEPER = 'https://api.sleeper.app';
 
@@ -44,9 +45,32 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
     sleeperFetchRoot: (path) => getJson(SLEEPER + path, fetchImpl),
   });
   window.sleeperFetch = (path) => getJson(SLEEPER + '/v1' + path, fetchImpl);
+  // The live week reads the Desk Projection, as the site does: Sleeper's
+  // stat lines rewritten from the stored Vegas props (players ruled out
+  // go to zero). Other weeks, or no stored lines, stay Sleeper's.
+  const OUT = /^(Out|IR|PUP|Sus|NA)$/i;
+  const ZERO = { pass_yd: 0, pass_td: 0, rush_yd: 0, rush_td: 0, rec: 0, rec_yd: 0, rec_td: 0 };
+  async function withVegas(season, week, map) {
+    if (Number(week) !== Number(window.__sleeperLiveWeek) || !map || !map.__statsMap) return map;
+    let data = null;
+    try { data = await readWeekProps(season, week); } catch (e) { data = null; }
+    if (!data || !data.games) return map;
+    const dict = await players();
+    const props = engine.deskProps.match(data.games, dict || {});
+    const stats = map.__statsMap;
+    Object.keys(props).forEach(id => {
+      const p = dict[id];
+      if (!p) return;
+      if (OUT.test(p.injury_status || '')) { stats[id] = Object.assign({}, ZERO); return; }
+      const v = engine.deskProps.toStats(props[id], p.position, stats[id]);
+      if (v) stats[id] = v;
+    });
+    map.__deskVegas = Object.keys(props).length;
+    return map;
+  }
   window.sleeperGetWeekProjections = (season, week) => {
     const k = season + '_' + week;
-    return projCache[k] || (projCache[k] = engine.fetchWeekProjections(season, week, false));
+    return projCache[k] || (projCache[k] = engine.fetchWeekProjections(season, week, false).then(m => withVegas(season, week, m)));
   };
   window.sbTeamOptimalProjection = (ids, league, projMap) => engine.sbOptimalLineupTotal(ids, league, projMap);
   window.sleeperGetSeasonProjections = (season) => engine.getSeasonProjections(season);
