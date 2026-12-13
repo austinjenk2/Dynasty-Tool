@@ -33896,6 +33896,11 @@
         return players;
       };
 
+      // Kept per game so the Live box can read the scoreboard's last play
+      // the same way, before the play-by-play feed has it.
+      window.__gcPlayersOn = window.__gcPlayersOn || {};
+      window.__gcPlayersOn[game.eventId] = playersOn;
+
       // Re-accumulated from scratch whenever the play count moves, rather
       // than added to incrementally: ESPN revises its own play text during
       // a game, and a running total that only ever adds can never take a
@@ -44178,7 +44183,7 @@
     // points in that league and which side he is on. A Brissett-to-Flowers
     // completion where you have Flowers and your opponent has Brissett is
     // two chips: Flowers green, Brissett red.
-    const seenPlays = new Set(), recentSig = new Map();
+    const seenPlays = new Set(), recentSig = new Map(), lastSeenText = {};
     let primed = false;
     const liveFlash = {};   // eventId -> {html, until}
     function nameOf(id) {
@@ -44229,6 +44234,11 @@
         const ids = (r.players || []).filter(x => x && x.id).map(x => x.id).sort().join(',');
         const sig = (r.players || []).filter(x => x && x.id).map(x => x.id + ':' + JSON.stringify(x.stats || {})).sort().join(';');
         const keys = [gcPlayKey(r.game, pl)];
+        // The same play's words with ESPN's later additions (tacklers in
+        // brackets) taken out, so the scoreboard's copy and the feed's copy
+        // of one play match.
+        const norm = String(pl.text || '').replace(/\([^)]*\)/g, '').replace(/[^A-Za-z0-9]/g, '').slice(0, 60).toLowerCase();
+        if (norm.length > 12) keys.push(ev + '|t|' + norm);
         if (pl.seq) keys.push(ev + '|s|' + pl.seq);
         if (pl.period && pl.clock && ids) keys.push(ev + '|c|' + pl.period + '|' + pl.clock + '|' + ids);
         const sk = ev + '|x|' + sig;
@@ -44328,10 +44338,28 @@
       const layout = box.closest('.sb-live-layout');
       if (layout) layout.classList.toggle('sb-no-live', !games.length);
       if (!games.length) { box.hidden = true; placePbp(); return; }
+      // The scoreboard's last play lands well before ESPN's per-game feed
+      // has it, so it drives the pop-ups: a game whose last play changed is
+      // read right now, and the feed's copy is recognised later as the same
+      // play and not shown again.
+      const sbRows = [];
+      games.forEach(g => {
+        const txt = g.lastPlay;
+        if (!txt) return;
+        const prev = lastSeenText[g.eventId];
+        lastSeenText[g.eventId] = txt;
+        if (prev == null || prev === txt) return;
+        const fn = (window.__gcPlayersOn || {})[g.eventId];
+        if (!fn) return;
+        let players = [];
+        try { players = fn({ text: txt, offense: null }) || []; } catch (e) { players = []; }
+        if (players.length) sbRows.push({ game: g, play: { text: txt }, players });
+      });
+      if (sbRows.length && primed) announce(sbRows);
       const now = Date.now(), lastByGame = {};
       (window.__gcFeedRows || []).forEach(r => { if (r.game && !lastByGame[r.game.eventId]) lastByGame[r.game.eventId] = r.play && r.play.text; });
       box.hidden = false;
-      box.innerHTML = `<div class="sbl-head">Live<span>${games.length}</span></div>` + games.map(g => liveRow(g, lastByGame[g.eventId], now)).join('');
+      box.innerHTML = `<div class="sbl-head">Live<span>${games.length}</span></div>` + games.map(g => liveRow(g, g.lastPlay || lastByGame[g.eventId], now)).join('');
       Object.keys(liveFlash).forEach(id => {
         const f = liveFlash[id];
         if (f.until > now && !f.timer) f.timer = setTimeout(() => { f.timer = null; drawLiveBox(); }, f.until - now + 50);
