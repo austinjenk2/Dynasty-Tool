@@ -3214,6 +3214,15 @@
   /* ---- Press Box: your matchups, live ------------------------------- */
   /* The Slate: matchups on the left, the play-by-play on the right. */
   .sb-live-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 30%); gap: 14px; align-items: start; }
+  /* Grid View sizes itself to the cards: the most cards in any one group
+     sets how many columns the matchups need (1-3), and the play-by-play
+     takes whatever is left -- wide on a week with five leagues, about a
+     third of the page when every row is full. Set by deskSlateFit. */
+  .sb-gridview .sb-live-layout { grid-template-columns: minmax(0, var(--sb-main, 2.4fr)) minmax(300px, 1fr); }
+  .sb-gridview .sb-live-main .sb-grid { grid-template-columns: repeat(var(--sb-cols, 3), minmax(0, 1fr)); }
+  /* The open matchup sits right under its own card in Grid View, so its
+     heading and score line only repeated the card: straight to lineups. */
+  .sb-gridview .sb-grid .sb-exp-header, .sb-gridview .sb-grid .sb-exp-scoreline { display: none; }
   .sb-live-main { min-width: 0; }
   .sb-feed-col .gc-feed { max-height: calc(100vh - 150px); }
   .sb-feed-col .gc-panel-head { flex-wrap: wrap; gap: 6px; }
@@ -4759,8 +4768,7 @@
   }
   .trade-subtab:hover:not(.active) { color: var(--ink); }
   .trade-subtab.active { color: var(--ink); border-bottom-color: var(--red); }
-  .mg-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 14px 0 10px; }
-  .mg-select { height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
+  .mg-modal { width: min(1020px, 96vw); max-width: 1020px; }
   .mg-hint { font-size: 13px; color: var(--muted, #6b7280); }
   .mg-table { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
   .mg-table th { text-align: left; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted, #6b7280); padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; user-select: none; }
@@ -4773,6 +4781,7 @@
   .mg-name b { display: block; }
   .mg-name small { display: block; color: var(--muted, #6b7280); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
   .mg-you { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 9px; background: var(--ink); color: #fff; margin-left: 4px; }
+  .mg-co { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 9px; border: 1px solid var(--muted, #6b7280); color: var(--muted, #6b7280); margin-left: 4px; }
   .mg-badge { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 2px 8px; border-radius: 10px; }
   .mg-badge.hot { background: #dcfce7; color: #166534; }
   .mg-badge.mid { background: #fef3c7; color: #92400e; }
@@ -6371,6 +6380,7 @@
         <div class="ld-nav-btn" id="ldNavRecords"><span class="ld-nav-title">Records</span><span class="ld-nav-sub">Transactions &middot; League History</span></div>
         <div class="ld-nav-btn" id="ldNavSettings"><span class="ld-nav-title">Settings</span><span class="ld-nav-sub">Scoring &middot; Roster &middot; League Rules</span></div>
         <div class="ld-nav-btn" id="ldNavInsights"><span class="ld-nav-title">Insights</span><span class="ld-nav-sub">WAR by Roster</span></div>
+        <div class="ld-nav-btn" id="ldNavScout"><span class="ld-nav-title">Scout a Manager</span><span class="ld-nav-sub">Activity &middot; Trades &middot; Scout</span></div>
         <div class="ld-nav-btn" id="ldNavNotes"><span class="ld-nav-title">Notes</span><span class="ld-nav-sub">Your Notes &middot; Roster Type</span></div>
       </div>
 
@@ -6591,6 +6601,16 @@
       </span>
     </div>
     <div class="ww-list" id="ldmuList"><div class="exp-loading">Loading...</div></div>
+  </div>
+
+  <div class="ldrec-overlay" id="mgOverlay" hidden></div>
+  <div class="ldrec-modal mg-modal" id="mgModal" hidden>
+    <div class="ldrec-head">
+      <div class="ldrec-title">Scout a Manager <span class="ldrec-title-sub" id="mgTitleLeague">League</span></div>
+      <div class="ldrec-close" id="mgClose">&#10005;</div>
+    </div>
+    <p class="mg-hint" style="margin:10px 0 12px">Who trades, and how often. Scout any of them to see the whole site as their account.</p>
+    <div id="mgBody"></div>
   </div>
 
   <div class="ldrec-overlay" id="ldsOverlay" hidden></div>
@@ -12832,7 +12852,6 @@
       <div class="trade-subtab active" data-trade-panel="trades">Trades</div>
       <div class="trade-subtab" data-trade-panel="leagues">Leagues</div>
       <div class="trade-subtab" data-trade-panel="insights">Insights</div>
-      <div class="trade-subtab" data-trade-panel="managers">Managers</div>
     </div>
 
     <div class="trade-panel" data-panel="trades">
@@ -13203,14 +13222,6 @@
       <div class="trade-boards" id="tradePlayerBoards" hidden></div>
       <div class="trade-boards" id="tradeBoards" hidden></div>
       <div class="insight-empty" id="insightEmpty" hidden>Open The Receipts once and your trades will load here.</div>
-    </div>
-
-    <div class="trade-panel" data-panel="managers" hidden>
-      <div class="mg-toolbar">
-        <select id="mgLeague" class="mg-select"></select>
-        <span class="mg-hint" id="mgHint">Who trades, and how often. Click a manager to scout their whole portfolio.</span>
-      </div>
-      <div id="mgBody"></div>
     </div>
   </div>
   <div data-view="records">
@@ -15780,7 +15791,6 @@
       document.querySelectorAll('.trade-subtab').forEach(t =>
         t.classList.toggle('active', t.dataset.tradePanel === name));
       if (name === 'leagues') renderLeagueSection().catch(() => {});
-      if (name === 'managers' && window.deskRenderManagers) window.deskRenderManagers();
     }
     document.querySelectorAll('.trade-subtab').forEach(tab => {
       tab.addEventListener('click', () => showTradePanel(tab.dataset.tradePanel));
@@ -35134,6 +35144,7 @@
         </div>`;
     }).join('');
     if (!override && window.deskSlateAnimate) window.deskSlateAnimate(sbGrid);
+    if (window.deskSlateFit) window.deskSlateFit(sbGrid);
 
     const ptsValue = document.getElementById('sbStatPtsValue');
     const ptsLabel = document.getElementById('sbStatPtsLabel');
@@ -42725,22 +42736,25 @@
   })();
 
 
-  // ---- Managers (The Receipts) -------------------------------------------
-  // How active every manager you share a league with is: trades this
-  // season, trades per month, trades in the last 30 days, waiver and free
-  // agent adds, and the date of their last trade. Read off each league's
-  // transaction feed. "All leagues" rolls a manager up across every league
-  // you share with them. Clicking a manager scouts their whole portfolio.
-  (function initManagers() {
-    const body = document.getElementById('mgBody'), sel = document.getElementById('mgLeague');
-    if (!body || !sel) return;
+  // ---- Scout a Manager (a league's page) --------------------------------
+  // Every manager in one league: how much they trade here and across every
+  // league you share with them, trades with you, adds, last trade, and an
+  // Active / Steady / Quiet read; Scout opens the site as their account.
+  //
+  // "You" is your own Sleeper account only. In a league you co-manage, the
+  // roster belongs to its main owner, and he is a different person: he is
+  // listed like anyone else, and trades with him count as "with you" in the
+  // leagues where you each have your own team.
+  (function initScoutManager() {
+    const body = document.getElementById('mgBody');
+    if (!body) return;
     const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const txCache = {};
-    let sortKey = 'perMonth', sortDir = -1, token = 0;
-    const entries = () => Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && (e.allRosters || []).length > 1)
-      .sort((a, b) => String(a.league.name).localeCompare(String(b.league.name)));
+    let sortKey = 'perMonth', sortDir = -1, token = 0, current = null;
+    const entries = () => Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && (e.allRosters || []).length > 1);
+    // Your own user id: the owner of any roster you hold outright.
+    const myUserId = () => { const e = entries().find(x => x.roster && !x.isCoOwned); return e ? e.roster.owner_id : null; };
 
-    // Every transaction in a league this season. Finished weeks are kept.
     async function txFor(e) {
       const id = e.league.league_id;
       if (txCache[id]) return txCache[id];
@@ -42756,27 +42770,20 @@
       }));
       return (txCache[id] = { list: lists.flat().filter(t => t && t.status === 'complete'), weeks: live });
     }
-
-    function userOf(e, rid) {
-      const r = e.allRosters.find(x => x.roster_id === rid);
-      const u = r && (e.users || []).find(x => x.user_id === r.owner_id);
-      return { r, u, team: u ? ((u.metadata && u.metadata.team_name) || u.display_name) : 'Roster ' + rid, name: u ? u.display_name : null, userId: r && r.owner_id };
-    }
     const MONTH = 30 * 24 * 3600 * 1000;
 
-    async function rowsFor(list) {
+    // Activity per manager over the given leagues, keyed by user id.
+    async function statsOver(list, me) {
       const per = {};
-      const myIds = new Set(list.map(e => e.roster && e.roster.owner_id).filter(Boolean));
       await Promise.all(list.map(async e => {
         const { list: txs, weeks } = await txFor(e);
         const months = Math.max(1, weeks / 4.345);
-        const myRid = e.roster && e.roster.roster_id;
+        // Your roster in this league: yours outright, or the one you co-manage.
+        const myRid = e.roster ? e.roster.roster_id : null;
         e.allRosters.forEach(r => {
-          const who = userOf(e, r.roster_id);
-          if (!who.userId) return;
-          const key = who.userId;
-          const o = per[key] || (per[key] = { userId: key, name: who.name, avatar: who.u && who.u.avatar, teams: [], leagues: 0, trades: 0, rate: 0, recent: 0, withYou: 0, adds: 0, last: 0, you: myIds.has(key) });
-          o.leagues++; o.teams.push(who.team + (list.length > 1 ? ' · ' + e.league.name.trim() : ''));
+          const uid = r.owner_id; if (!uid) return;
+          const o = per[uid] || (per[uid] = { leagues: 0, trades: 0, rate: 0, recent: 0, withYou: 0, adds: 0, last: 0 });
+          o.leagues++;
           let t = 0;
           txs.forEach(tx => {
             if (!(tx.roster_ids || []).includes(r.roster_id)) return;
@@ -42785,34 +42792,50 @@
               const at = Number(tx.status_updated || tx.created) || 0;
               if (at > o.last) o.last = at;
               if (Date.now() - at < MONTH) o.recent++;
-              if (myRid != null && myRid !== r.roster_id && tx.roster_ids.includes(myRid)) o.withYou++;
+              // With you: a trade between his roster and yours -- never his
+              // own co-managed roster, which is the same team.
+              if (uid !== me && myRid != null && myRid !== r.roster_id && tx.roster_ids.includes(myRid)) o.withYou++;
             } else if ((tx.type === 'waiver' || tx.type === 'free_agent') && tx.adds && Object.values(tx.adds).includes(r.roster_id)) o.adds++;
           });
           o.rate += t / months;
         });
       }));
-      const rows = Object.values(per);
-      // Per month: averaged over the leagues, so a manager in six leagues
-      // with you isn't six times as "active" as one in one.
-      rows.forEach(o => { o.perMonth = o.rate / Math.max(1, o.leagues); });
-      // Active / Steady / Quiet by thirds of this list.
-      const ranked = rows.slice().sort((a, b) => b.perMonth - a.perMonth);
+      Object.values(per).forEach(o => { o.perMonth = o.rate / Math.max(1, o.leagues); });
+      return per;
+    }
+
+    async function rowsFor(entry) {
+      const me = myUserId();
+      const here = await statsOver([entry], me);
+      const all = await statsOver(entries(), me);
+      const rows = entry.allRosters.filter(r => r.owner_id).map(r => {
+        const u = (entry.users || []).find(x => x.user_id === r.owner_id);
+        const h = here[r.owner_id] || {}, a = all[r.owner_id] || {};
+        return { userId: r.owner_id, name: u ? u.display_name : null, avatar: u && u.avatar,
+          team: u ? ((u.metadata && u.metadata.team_name) || u.display_name) : 'Roster ' + r.roster_id,
+          you: r.owner_id === me, coManaged: entry.isCoOwned && entry.roster && entry.roster.roster_id === r.roster_id,
+          trades: h.trades || 0, perMonth: h.perMonth || 0, overall: a.perMonth || 0, leagues: a.leagues || 1,
+          recent: a.recent || 0, withYou: a.withYou || 0, adds: h.adds || 0, last: a.last || 0 };
+      });
+      // Active / Steady / Quiet: thirds of this league, by how much each
+      // trades across every league you share with them.
+      const ranked = rows.slice().sort((x, y) => y.overall - x.overall);
       const third = Math.ceil(ranked.length / 3);
-      ranked.forEach((o, i) => { o.level = o.perMonth === 0 ? 2 : i < third ? 0 : i < ranked.length - third ? 1 : 2; });
+      ranked.forEach((o, i) => { o.level = o.overall === 0 ? 2 : i < third ? 0 : i < ranked.length - third ? 1 : 2; });
       return rows;
     }
 
     const COLS = [
-      ['name', 'Manager', false], ['level', 'Activity', false], ['perMonth', 'Trades / mo', true], ['trades', 'Trades', true],
-      ['recent', 'Last 30 days', true], ['withYou', 'With you', true], ['adds', 'Adds', true], ['last', 'Last trade', true],
+      ['name', 'Manager', false], ['level', 'Activity', false], ['perMonth', 'Trades / mo here', true], ['trades', 'Trades here', true],
+      ['overall', 'Trades / mo, all', true], ['recent', 'Last 30 days', true], ['withYou', 'With you', true], ['adds', 'Adds', true], ['last', 'Last trade', true],
     ];
-    function draw(rows, multi) {
+    function draw(rows) {
       const max = Math.max(0.01, ...rows.map(o => o.perMonth));
       rows.sort((a, b) => {
         const k = sortKey;
         if (k === 'name') return sortDir * -String(a.name || '').localeCompare(String(b.name || ''));
-        if (k === 'level') return sortDir * (b.level - a.level) || b.perMonth - a.perMonth;
-        return sortDir * ((a[k] || 0) - (b[k] || 0)) || b.perMonth - a.perMonth;
+        if (k === 'level') return sortDir * (b.level - a.level) || b.overall - a.overall;
+        return sortDir * ((a[k] || 0) - (b[k] || 0)) || b.overall - a.overall;
       });
       const date = (t) => t ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—';
       const badge = (l) => `<span class="mg-badge ${['hot', 'mid', 'cold'][l]}">${['ACTIVE', 'STEADY', 'QUIET'][l]}</span>`;
@@ -42820,17 +42843,17 @@
         `<th data-k="${k}" class="${num ? 'num' : ''}${sortKey === k ? ' is-sorted' : ''}">${label}${sortKey === k ? (sortDir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('')}<th></th></tr></thead><tbody>`
         + rows.map(o => `<tr>
           <td><div class="mg-name">${o.avatar ? `<img src="https://sleepercdn.com/avatars/thumbs/${esc(o.avatar)}" alt="" loading="lazy">` : '<span class="mg-av"></span>'}
-            <div><b>${esc(o.name || 'Unknown')}${o.you ? '<span class="mg-you">YOU</span>' : ''}</b><small title="${esc(o.teams.join('\n'))}">${multi ? `${o.leagues} league${o.leagues === 1 ? '' : 's'} with you` : esc(o.teams[0] || '')}</small></div></div></td>
+            <div><b>${esc(o.name || 'Unknown')}${o.you ? '<span class="mg-you">YOU</span>' : ''}${o.coManaged ? '<span class="mg-co">YOU CO-MANAGE</span>' : ''}</b><small>${esc(o.team)}${o.leagues > 1 ? ` · ${o.leagues} leagues with you` : ''}</small></div></div></td>
           <td>${badge(o.level)}</td>
-          <td class="num">${o.perMonth > 0 ? `<span class="mga-bar" style="width:${Math.max(3, Math.round(40 * o.perMonth / max))}px"></span>` : ""}${o.perMonth.toFixed(1)}</td>
-          <td class="num">${o.trades}</td><td class="num">${o.recent}</td><td class="num">${o.you ? '—' : o.withYou}</td>
-          <td class="num">${o.adds}</td><td class="num">${date(o.last)}</td>
+          <td class="num">${o.perMonth > 0 ? `<span class="mga-bar" style="width:${Math.max(3, Math.round(40 * o.perMonth / max))}px"></span>` : ''}${o.perMonth.toFixed(1)}</td>
+          <td class="num">${o.trades}</td><td class="num">${o.overall.toFixed(1)}</td><td class="num">${o.recent}</td>
+          <td class="num">${o.you ? '—' : o.withYou}</td><td class="num">${o.adds}</td><td class="num">${date(o.last)}</td>
           <td>${o.you || !o.name ? '' : `<button type="button" class="mg-scout" data-scout="${esc(o.name)}">Scout</button>`}</td></tr>`).join('')
-        + `</tbody></table></div><p class="mg-note">Trades per month averages each manager over every ${multi ? 'league you share' : 'week of this league'} so far this season. Active, Steady and Quiet are thirds of this list.</p>`;
+        + `</tbody></table></div><p class="mg-note">"Here" is this league this season. "All", last 30 days, with you and last trade cover every league you share with that manager. Active, Steady and Quiet are thirds of this league by how much they trade overall.</p>`;
       body.querySelectorAll('th[data-k]').forEach(th => th.addEventListener('click', () => {
         const k = th.dataset.k;
         if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'name' || k === 'level' ? 1 : -1; }
-        draw(rows, multi);
+        draw(rows);
       }));
       body.querySelectorAll('[data-scout]').forEach(b => b.addEventListener('click', () => {
         if (!window.deskScout) return;
@@ -42838,23 +42861,28 @@
       }));
     }
 
-    async function render() {
-      const list = entries();
-      if (!list.length) { body.innerHTML = '<p class="mg-note">Load your Sleeper account in Settings and every manager you share a league with shows up here.</p>'; return; }
-      const cur = sel.value;
-      sel.innerHTML = '<option value="">All leagues</option>' + list.map(e => `<option value="${esc(e.league.league_id)}">${esc(e.league.name)}</option>`).join('');
-      sel.value = list.some(e => e.league.league_id === cur) ? cur : '';
+    async function open() {
+      const listEl = document.getElementById('ldStandingsList');
+      const leagueId = listEl ? listEl.dataset.leagueId : null;
+      const entry = leagueId && window.sleeperLeagueData ? window.sleeperLeagueData[leagueId] : null;
+      if (!entry) return;
+      current = entry;
+      document.getElementById('mgTitleLeague').textContent = entry.league.name;
+      document.getElementById('mgOverlay').hidden = false;
+      document.getElementById('mgModal').hidden = false;
+      body.innerHTML = '<p class="mg-note">Reading every league\'s transactions…</p>';
       const my = ++token;
-      if (!body.querySelector('table')) body.innerHTML = '<p class="mg-note">Reading every league\'s transactions…</p>';
-      const pick = sel.value ? list.filter(e => e.league.league_id === sel.value) : list;
-      const rows = await rowsFor(pick);
-      if (my !== token) return;
-      draw(rows, !sel.value);
+      const rows = await rowsFor(entry);
+      if (my !== token || current !== entry) return;
+      draw(rows);
     }
-    sel.addEventListener('change', () => { body.innerHTML = ''; render(); });
-    window.deskRenderManagers = () => { render().catch(() => {}); };
+    const close = () => { document.getElementById('mgOverlay').hidden = true; document.getElementById('mgModal').hidden = true; token++; };
+    const btn = document.getElementById('ldNavScout');
+    if (btn) btn.addEventListener('click', open);
+    document.getElementById('mgClose').addEventListener('click', close);
+    document.getElementById('mgOverlay').addEventListener('click', close);
+    window.deskOpenScoutManager = open;
   })();
-
 
   // ---- The Slate, live ------------------------------------------------------
   // The Slate's cards are rebuilt on every refresh. This runs after each
@@ -42900,6 +42928,30 @@
       return null;
     }
 
+    // Columns for Grid View: the biggest group of visible cards, 1 to 3.
+    window.deskSlateFit = (grid) => {
+      const layout = grid && grid.closest('.sb-live-layout');
+      if (!layout) return;
+      let max = 0, run = 0;
+      Array.from(grid.children).forEach(el => {
+        if (el.classList.contains('sb-group-header')) { max = Math.max(max, run); run = 0; return; }
+        if (el.classList.contains('sb-card') && !el.classList.contains('sb-card-filtered')) run++;
+      });
+      max = Math.max(max, run);
+      const cols = Math.max(1, Math.min(3, max || 1));
+      layout.style.setProperty('--sb-cols', cols);
+      layout.style.setProperty('--sb-main', { 1: '0.9fr', 2: '1.6fr', 3: '2.4fr' }[cols]);
+    };
+    // Sorting, grouping and the player search all rearrange the grid after
+    // it is drawn, so refit whenever it changes.
+    const sbGridEl = document.getElementById('sbGrid');
+    if (sbGridEl) {
+      let fitQueued = false;
+      new MutationObserver(() => {
+        if (fitQueued) return; fitQueued = true;
+        requestAnimationFrame(() => { fitQueued = false; window.deskSlateFit(sbGridEl); });
+      }).observe(sbGridEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    }
     window.deskSlateAnimate = (grid) => {
       if (!grid) return;
       const now = Date.now();
