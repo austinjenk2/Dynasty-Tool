@@ -22658,7 +22658,12 @@
           const isCoOwned = !ownedRoster && !!coOwnedRoster;
           const myRoster = ownedRoster || coOwnedRoster || null;
 
-          const matchups = allMatchups[i] || [];
+          // A failed matchups fetch keeps the league's last good copy, the
+          // same as rosters do. An empty one used to stand in for a whole
+          // minute, and in that minute the league had no lineup as far as
+          // the pop-ups and the win % were concerned.
+          const matchups = (allMatchups[i] && allMatchups[i].length) ? allMatchups[i]
+            : ((prevEntry && prevEntry.week === week && prevEntry.allMatchups && prevEntry.allMatchups.length) ? prevEntry.allMatchups : (allMatchups[i] || []));
           const myMatchup = myRoster ? matchups.find(m => m.roster_id === myRoster.roster_id) : null;
           const oppMatchup = myMatchup
             ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== myRoster.roster_id)
@@ -22885,7 +22890,10 @@
           Promise.all(leagues.map(lg => sleeperFetch(`/league/${lg.league_id}/rosters`).catch(() => null))),
           light
             ? Promise.resolve(leagues.map(lg => reuse(lg, e => e.allMatchups, [])))
-            : Promise.all(leagues.map(lg => sleeperFetch(`/league/${lg.league_id}/matchups/${week}`).catch(() => []))),
+            : Promise.all(leagues.map(lg => sleeperFetch(`/league/${lg.league_id}/matchups/${week}`)
+              // One retry: a single dropped request should not blank a league.
+              .catch(() => new Promise(r => setTimeout(r, 1500)).then(() => sleeperFetch(`/league/${lg.league_id}/matchups/${week}`)))
+              .catch(() => null))),
           light
             ? Promise.resolve(leagues.map(lg => reuse(lg, e => e.users, [])))
             : Promise.all(leagues.map(lg => sleeperFetch(`/league/${lg.league_id}/users`).catch(() => []))),
