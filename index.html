@@ -1837,6 +1837,21 @@
     .gc-grid { grid-template-columns: 1fr; }
   }
 
+  .pp-hist { background: #fff; border: 1px solid rgba(15,23,42,0.1); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; color: #1e293b; }
+  .pp-hist-svg { max-height: 300px; }
+  .pp-hist-svg { width: 100%; height: auto; display: block; }
+  .pp-hist-grid { stroke: rgba(15,23,42,0.08); }
+  .pp-hist-ax { fill: #64748b; font-size: 11px; }
+  .pp-hist-keys { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 6px; font-size: 13px; }
+  .pp-hist-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .pp-hist-moves { display: flex; gap: 22px; font-size: 13px; color: var(--muted, #8a93a6); margin-top: 6px; }
+  .pp-hist-load { font-size: 12px; color: var(--muted, #8a93a6); margin-bottom: 8px; }
+  .pp-hist-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .pp-hist-table th { text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted, #8a93a6); padding: 6px 8px; }
+  .pp-hist-table td { padding: 6px 8px; border-top: 1px solid var(--line, #262b36); }
+  .pp-hist-table tr[data-pp-hist-team] { cursor: pointer; }
+  .pp-hist-table tr.is-sel td { background: rgba(245,185,66,0.08); }
+  .pp-you { font-size: 10px; font-weight: 700; color: #f5b942; margin-left: 4px; }
   /* ---- Playoff Picture ------------------------------------------------
      The portfolio first -- how many of your teams are actually going to
      make it -- then one league at a time. */
@@ -13546,6 +13561,7 @@
     <div class="pp-tabs" id="ppTabs" hidden>
       <span class="pp-tab is-active" data-pp-tab="picture">Playoff Picture</span>
       <span class="pp-tab" data-pp-tab="whatif">What If</span>
+      <span class="pp-tab" data-pp-tab="history">Odds Over Time</span>
     </div>
 
     <div id="ppBody"><div class="ld-loading">Loading the playoff picture&hellip;</div></div>
@@ -28576,8 +28592,12 @@
       // draft order the simulation starts from is today's, not Sleeper's
       // from before the rollover.
       const fresh = ppFreshSettings(entry, r);
-      const pf = (fresh.fpts || 0) + (fresh.fpts_decimal || 0) / 100;
-      const ppts = (fresh.ppts || 0) + (fresh.ppts_decimal || 0) / 100;
+      // A replay of an earlier week (Odds Over Time) counts only the points
+      // scored by then; Sleeper's stored totals are today's.
+      const pf = entry.__replay ? mine.reduce((a, b) => a + b, 0) : (fresh.fpts || 0) + (fresh.fpts_decimal || 0) / 100;
+      const ppts0 = (fresh.ppts || 0) + (fresh.ppts_decimal || 0) / 100;
+      const pf0 = (fresh.fpts || 0) + (fresh.fpts_decimal || 0) / 100;
+      const ppts = entry.__replay && pf0 > 0 ? ppts0 * pf / pf0 : ppts0;
       // How wrong the projected level itself could be. Without this the
       // simulation treats a team's weekly mean as a known fact and only
       // rolls the dice on each week around it -- and over five or six
@@ -28643,6 +28663,9 @@
         wins: (() => {
           const rr = recordById[r.roster_id];
           const storedGames = (st.wins || 0) + (st.losses || 0) + (st.ties || 0);
+          // A replay counts only the results in by its week, never
+          // Sleeper's record as it stands today.
+          if (entry.__replay) return rr ? rr.w + rr.t * 0.5 : 0;
           return rr && (rr.w + rr.l + rr.t) >= storedGames
             ? rr.w + rr.t * 0.5 : (st.wins || 0) + (st.ties || 0) * 0.5;
         })(),
@@ -39862,6 +39885,11 @@
         bodyEl.innerHTML = ppWhatIfView(entry, teams, selected, playoffTeams, byeSlots);
         return;
       }
+      if (ppTab === 'history') {
+        bodyEl.innerHTML = ppHistoryView(entry, teams, selected, byeSlots);
+        ppHistoryLoad(entry);
+        return;
+      }
 
       bodyEl.innerHTML = ppTeamCard(entry, selected, byeSlots, playoffTeams, teams, seedOf) +
         ppLeagueTable(teams, seedOf, playoffTeams) +
@@ -40145,6 +40173,102 @@
       regularGames: res.regularGames != null ? res.regularGames : res.regularWeeks,
     };
 
+    // ---- Odds Over Time ------------------------------------------------
+    // The season replayed: the same simulation run as of the start of each
+    // week, counting only the results in by then. Rosters and projections
+    // are today's, so it shows what each week's RESULTS did to the race,
+    // not what the site would have said that morning. A finished week
+    // never changes, so each one is worked out once and kept.
+    const PP_HIST_KEY = 'deskOddsReplay_v2';
+    const ppHist = (() => { try { return JSON.parse(localStorage.getItem(PP_HIST_KEY) || '{}'); } catch (e) { return {}; } })();
+    let ppHistBusy = null;
+    function ppHistSeries(entry) {
+      const lid = entry.league.league_id, live = Number(entry.week) || 0;
+      const regular = Math.max(1, ((entry.league.settings && entry.league.settings.playoff_week_start) || 15) - 1);
+      const last = Math.min(live, regular + 1);
+      const store = ppHist[lid + '|' + entry.league.season] || {};
+      const pts = [];
+      for (let w = 2; w < last; w++) if (store[w]) pts.push({ week: w, odds: store[w] });
+      const cur = (window.__ppPickModel || {})[lid];
+      if (cur && cur.current && cur.current.playoffProb) {
+        const c = cur.current, o = {};
+        Object.keys(c.playoffProb).forEach(id => { o[id] = [c.playoffProb[id], c.byeProb ? c.byeProb[id] : null, c.titleProb ? c.titleProb[id] : null]; });
+        pts.push({ week: last, odds: o, now: true });
+      }
+      const missing = [];
+      for (let w = 2; w < last; w++) if (!store[w]) missing.push(w);
+      return { pts, missing, total: Math.max(0, last - 2) };
+    }
+    async function ppHistoryLoad(entry) {
+      const { missing } = ppHistSeries(entry);
+      if (!missing.length || ppHistBusy) return;
+      const lid = entry.league.league_id, key = lid + '|' + entry.league.season;
+      ppHistBusy = lid;
+      try {
+        const dict = window.__sleeperPlayerDict || {};
+        for (const w of missing) {
+          if (ppTab !== 'history' || ppLeagueId !== lid) break;
+          let out = null;
+          try { out = await ppSimulateSeason(Object.assign({}, entry, { week: w, __replay: true }), dict); } catch (e) { out = null; }
+          const o = {};
+          if (out && out.playoffProb) Object.keys(out.playoffProb).forEach(id => {
+            const r = (x) => x == null ? null : Math.round(x * 1000) / 1000;
+            o[id] = [r(out.playoffProb[id]), r(out.byeProb ? out.byeProb[id] : null), r(out.titleProb ? out.titleProb[id] : null)];
+          });
+          (ppHist[key] = ppHist[key] || {})[w] = o;
+          try { localStorage.setItem(PP_HIST_KEY, JSON.stringify(ppHist)); } catch (e) {}
+          if (ppTab === 'history' && ppLeagueId === lid) renderRealPlayoffPicture();
+          await new Promise(r => setTimeout(r, 0));
+        }
+      } finally { ppHistBusy = null; }
+      if (ppTab === 'history' && ppLeagueId === lid) renderRealPlayoffPicture();
+    }
+    function ppHistoryView(entry, teams, team, byeSlots) {
+      const { pts, missing, total } = ppHistSeries(entry);
+      const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const pc = (x) => x == null ? '—' : x >= 0.995 ? '>99%' : (x > 0 && x < 0.005) ? '<1%' : Math.round(x * 100) + '%';
+      const loading = missing.length ? `<div class="pp-hist-load">Replaying the season&hellip; ${total - missing.length} of ${total} weeks</div>` : '';
+      if (pts.length < 2) return loading + '<div class="rb-empty">Not enough weeks played yet to draw the race.</div>';
+      const id = team.id;
+      const series = [['Playoffs', 0, '#16a34a'], byeSlots ? ['Bye', 1, '#60a5fa'] : null, ['Title', 2, '#d97706']].filter(Boolean);
+      const W = 720, H = 260, L = 36, R = 12, T = 14, B = 28;
+      const xs = (i) => L + (pts.length === 1 ? 0 : i * (W - L - R) / (pts.length - 1));
+      const ys = (v) => T + (1 - v) * (H - T - B);
+      let svg = `<svg class="pp-hist-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Odds by week">`;
+      [0, 0.25, 0.5, 0.75, 1].forEach(v => { svg += `<line x1="${L}" x2="${W - R}" y1="${ys(v)}" y2="${ys(v)}" class="pp-hist-grid"/><text x="${L - 6}" y="${ys(v) + 4}" class="pp-hist-ax" text-anchor="end">${v * 100}%</text>`; });
+      pts.forEach((p, i) => { svg += `<text x="${xs(i)}" y="${H - 8}" class="pp-hist-ax" text-anchor="middle">${p.now ? 'Now' : 'W' + p.week}</text>`; });
+      series.forEach(([name, k, col]) => {
+        const d = pts.map((p, i) => { const v = p.odds[id] && p.odds[id][k]; return v == null ? null : [xs(i), ys(v)]; });
+        const path = d.filter(Boolean).map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' ');
+        svg += `<path d="${path}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>`;
+        d.forEach((q, i) => { if (q) svg += `<circle cx="${q[0]}" cy="${q[1]}" r="3.5" fill="${col}"><title>${name} ${pts[i].now ? 'now' : 'entering week ' + pts[i].week}: ${pc(pts[i].odds[id][k])}</title></circle>`; });
+      });
+      svg += '</svg>';
+      const legend = series.map(([n, k, c]) => { const a = pts[0].odds[id] && pts[0].odds[id][k], b = pts[pts.length - 1].odds[id] && pts[pts.length - 1].odds[id][k]; return `<span class="pp-hist-key"><i style="background:${c}"></i>${n} <b>${pc(b)}</b> <span class="cc-dim">from ${pc(a)}</span></span>`; }).join('');
+      // The week that moved this team's title odds most, each way.
+      let up = null, down = null;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1].odds[id], b = pts[i].odds[id];
+        if (!a || !b) continue;
+        const k = 0, dlt = b[k] - a[k];
+        const wk = pts[i - 1].week;
+        if (!up || dlt > up.d) up = { d: dlt, wk };
+        if (!down || dlt < down.d) down = { d: dlt, wk };
+      }
+      const sw = (m, word) => m && Math.abs(m.d) >= 0.01 ? `<span>${word}: <b>week ${m.wk}</b> (${m.d > 0 ? '+' : ''}${Math.round(m.d * 100)} pts playoff odds)</span>` : '';
+      // Whole league: title odds then and now.
+      const rows = teams.map(t => {
+        const a = pts[0].odds[t.id], b = pts[pts.length - 1].odds[t.id];
+        const spark = pts.map((p, i) => { const v = p.odds[t.id] && p.odds[t.id][2]; return v == null ? null : [i * 80 / (pts.length - 1), 18 - v * 16]; }).filter(Boolean)
+          .map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' ');
+        return { t, a, b, spark };
+      }).sort((x, y) => ((y.b && y.b[2]) || 0) - ((x.b && x.b[2]) || 0));
+      const table = `<table class="pp-hist-table"><thead><tr><th>Team</th><th>Playoffs</th><th>Title, week ${pts[0].week}</th><th>Title now</th><th></th></tr></thead><tbody>${rows.map(r =>
+        `<tr class="${r.t.id === id ? 'is-sel' : ''}" data-pp-hist-team="${r.t.id}"><td>${esc(r.t.name || r.t.owner || ('Team ' + r.t.id))}${r.t.isMe ? ' <span class="pp-you">YOU</span>' : ''}</td><td>${pc(r.b && r.b[0])}</td><td>${pc(r.a && r.a[2])}</td><td><b>${pc(r.b && r.b[2])}</b></td><td><svg width="84" height="20"><path d="${r.spark}" fill="none" stroke="#d97706" stroke-width="1.5"/></svg></td></tr>`).join('')}</tbody></table>`;
+      return loading + `<div class="pp-hist"><div class="pp-hist-keys">${legend}</div>${svg}<div class="pp-hist-moves">${sw(up, 'Best week')}${sw(down, 'Worst week')}</div></div>` + table +
+        `<p class="pp-note">Each point is the same ${PP_SIM_RUNS.toLocaleString()}-season simulation run as of the start of that week, counting only the results in by then. Rosters and projections are today's, so the line shows what the results did to the race. Click a team to draw its line.</p>`;
+    }
+
     function ppWhatIfView(entry, teams, team, playoffTeams, byeSlots) {
       const res = ppWifResult(entry);
       const model = (window.__ppPickModel || {})[entry.league.league_id];
@@ -40402,6 +40526,8 @@
       renderRealPlayoffPicture();
     });
     bodyEl.addEventListener('click', (e) => {
+      const ht = e.target.closest('[data-pp-hist-team]');
+      if (ht) { ppRosterId = Number(ht.dataset.ppHistTeam); renderRealPlayoffPicture(); return; }
       const entry = ppEntries().find(x => x.league.league_id === ppLeagueId);
       const wk = e.target.closest('[data-pp-wif-week]');
       if (wk) { ppWifWeek = Number(wk.dataset.ppWifWeek); renderRealPlayoffPicture(); return; }
