@@ -5576,6 +5576,11 @@
   .sr-tr-top .cc-num { margin-left: auto; font-weight: 700; }
   .sr-tr-sides { font-size: 12px; color: var(--muted); line-height: 1.4; }
   .sr-wrap { padding: 14px 16px; }
+  .sr-trade-grid { margin: 6px 0 16px; }
+  .sr-trade-wrap { position: relative; }
+  .sr-trade-wrap .trade-card { height: 100%; }
+  .sr-trade-wrap .trade-card-icons { display: none; }
+  .sr-trade-badge { position: absolute; top: -9px; right: 12px; z-index: 1; background: var(--surface, #fff); border: 1px solid currentColor; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 800; }
   .sr-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px 0 14px; font-variant-numeric: tabular-nums; }
   .sr-table th { text-align: left; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); padding: 6px 8px; border-bottom: 1px solid var(--border); }
   .sr-table td { padding: 6px 8px; border-bottom: 1px solid var(--border-soft, var(--border)); }
@@ -42986,6 +42991,54 @@
       return tot;
     }
 
+    // Wins this trade added: every regular-season week since it, replayed
+    // without it. The players you got come out of the lineup they started
+    // in; each empty slot is filled by the best eligible player you would
+    // still have had (your bench, plus whoever you sent away, at what they
+    // actually scored that week). Then the result against your opponent,
+    // and against the median in a median league, is read again.
+    function winsAdded(e, me, got, gave, fromWk, toWk, byWeek, dict) {
+      const gotSet = new Set(got), slotsAll = e.league.roster_positions || [];
+      const blocked = new Set([].concat(e.roster.reserve || [], e.roster.taxi || []));
+      const median = !!(e.league.settings && e.league.settings.league_average_match);
+      const res = (a, b) => a > b ? 1 : a < b ? 0 : 0.5;
+      let added = 0, weeks = 0;
+      for (let wk = Math.max(1, fromWk); wk <= toWk; wk++) {
+        const ms = byWeek[wk] || [];
+        const mine = ms.find(m => m.roster_id === me);
+        if (!mine || mine.matchup_id == null) continue;
+        const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
+        const pts = Number(mine.points) || 0;
+        if (!pts) continue;
+        const pp = mine.players_points || {};
+        const ptsOf = (pid) => { if (pp[pid] != null) return Number(pp[pid]); for (const m of ms) { const v = (m.players_points || {})[pid]; if (v != null) return Number(v); } return 0; };
+        const starters = mine.starters || [];
+        const pool = (mine.players || []).filter(id => id && id !== '0' && !starters.includes(id) && !gotSet.has(id) && !blocked.has(id) && dict[id])
+          .concat(gave.filter(id => dict[id]));
+        const used = new Set();
+        let cf = pts, touched = false;
+        starters.forEach((sid, i) => {
+          if (!gotSet.has(sid)) return;
+          touched = true;
+          cf -= Number(pp[sid]) || 0;
+          const ok = SB_SLOT_ELIGIBLE[slotsAll[i]] || [];
+          let best = null, bv = -1e9;
+          pool.forEach(id => { if (!used.has(id) && ok.includes(dict[id].position)) { const v = ptsOf(id); if (v > bv) { bv = v; best = id; } } });
+          if (best != null) { used.add(best); cf += bv; }
+        });
+        weeks++;
+        if (!touched) continue;
+        if (opp) added += res(pts, Number(opp.points) || 0) - res(cf, Number(opp.points) || 0);
+        if (median) {
+          const others = ms.filter(m => m.roster_id !== me).map(m => Number(m.points) || 0).sort((a, b) => a - b);
+          const k = Math.floor((others.length + 1) / 2);
+          const beat = (x) => others.filter(o => o < x).length >= k ? 1 : 0;
+          added += beat(pts) - beat(cf);
+        }
+      }
+      return { added, weeks };
+    }
+
     async function finishOf(e, lastWeek) {
       const start = (e.league.settings && e.league.settings.playoff_week_start) || 15;
       const me = e.roster.roster_id;
@@ -43011,6 +43064,20 @@
         return { label: from === 1 ? 'Lost in the semis' : from === 0 ? 'Runner-up' : 'Lost in round ' + (lost.r || 1), cls: from === 0 ? 'is-final' : 'is-out' };
       }
       return { label: 'Still alive', cls: 'is-live' };
+    }
+
+    const scaleCache = new Map();
+    function tableSum(t) {
+      if (!t) return null;
+      if (scaleCache.has(t)) return scaleCache.get(t);
+      const v = Object.values(t).map(Number).filter(Number.isFinite).sort((a, b) => b - a).slice(0, 200);
+      const sum = v.reduce((a, b) => a + b, 0);
+      scaleCache.set(t, sum);
+      return sum;
+    }
+    function marketScale(ts) {
+      const now = tableSum(ppValueTableAt(Date.now())), then = tableSum(ppValueTableAt(ts));
+      return now && then ? now / then : 1;
     }
 
     // Everything one league contributes, gathered once; the contending /
@@ -43072,12 +43139,6 @@
         // Trades this season: value now, value then, and the points each
         // side has scored since.
         const dyn = typeof sbLeagueIsDynasty === 'function' ? sbLeagueIsDynasty(e.league) : true;
-        const startedPts = (pid, wk, rosterFilter) => {
-          const ms = byWeek[wk] || [];
-          let s = 0;
-          ms.forEach(m => { if ((rosterFilter == null || m.roster_id === rosterFilter) && (m.starters || []).includes(pid)) s += Number((m.players_points || {})[pid]) || 0; });
-          return s;
-        };
         (e.trades || []).forEach(t => {
           const ts = sbTradeCompletedAt(t), wk0 = Number(t.leg) || 0;
           const hasThen = typeof ppHasHistoricalValues === 'function' && ppHasHistoricalValues(ts);
@@ -43095,12 +43156,9 @@
             const v = ppPickValueResolved(null, pk.round, dict, e, pk) || 0;
             now += side === 'got' ? v : -v; then += side === 'got' ? v : -v;
           });
-          let ptsFor = 0, ptsGave = 0;
-          for (let wk = wk0 + 1; wk <= lastWeek; wk++) {
-            got.forEach(pid => { ptsFor += startedPts(pid, wk, me); });
-            gave.forEach(pid => { ptsGave += startedPts(pid, wk, null); });
-          }
-          L.trades.push({ e, t, got, gave, picks, now, then: hasThen ? then : null, ptsFor, ptsGave, net: ptsFor - ptsGave, dyn, wk0 });
+          const fromWk = ts && ts < seasonStart + 9 * 86400000 ? 1 : wk0 + 1;
+          const war = winsAdded(e, me, got, gave, fromWk, Math.min(lastWeek, start - 1), byWeek, dict);
+          L.trades.push({ e, t, ts, got, gave, picks, now, then: hasThen ? then : null, war: war.added, warWeeks: war.weeks, dyn, wk0 });
         });
 
         // Value gained or lost by everyone on the roster, from the later of
@@ -43113,7 +43171,11 @@
             const ts = Math.max(seasonStart, arrived[pid] || 0);
             const a = ppValueForPlayerIdAt(pid, dict, ts), b = ppValueForPlayerId(pid, dict);
             if (a == null || b == null) return;
-            L.movers[pid] = { d: b - a, since: arrived[pid] ? 'trade' : 'start' };
+            // The whole value list moves too: the total of every ranked
+            // player fell about 7% from September to December. Scaled to
+            // today's total, so a player only "lost value" if he fell
+            // further than everyone else did.
+            L.movers[pid] = { d: b - a * marketScale(ts), raw: b - a, since: arrived[pid] ? 'trade' : 'start' };
           });
         }
         return L;
@@ -43156,19 +43218,33 @@
       const trades = leagues.flatMap(L => L.trades);
       const valTrades = trades.filter(x => x.dyn && (x.got.length || x.gave.length || x.picks.got || x.picks.gave));
       const names = (ids, n) => ids.map(id => esc(pName(dict, id))).concat(n ? [n + ' pick' + (n === 1 ? '' : 's')] : []).join(', ') || 'nothing';
+      // The Receipts page's own card for this trade, when it is drawn.
+      const receipt = (x) => {
+        const c = Array.from(document.querySelectorAll('#tradeGrid .trade-card')).find(el => el.dataset.league === x.e.league.name && Number(el.dataset.ts) === Number(x.ts));
+        if (!c) return null;
+        const k = c.cloneNode(true);
+        k.classList.remove('trade-row-hidden'); k.removeAttribute('hidden'); k.style.display = '';
+        return k.outerHTML;
+      };
+      const cardsOf = (arr, badge) => arr.length ? `<div class="trade-grid sr-trade-grid">${arr.map(x => {
+        const html = receipt(x) || `<div class="trade-card"><ol class="rc-list sr-trades">${tradeLi(x, x.now)}</ol></div>`;
+        return `<div class="sr-trade-wrap">${badge ? `<div class="sr-trade-badge ${badge(x) >= 0 ? 'sr-pos' : 'sr-neg'}">${badge(x) >= 0 ? '+' : '−'}${Math.abs(badge(x)).toFixed(1)} wins</div>` : ''}${html}</div>`;
+      }).join('')}</div>` : '';
       const tradeLi = (x, val) => `<li><div class="sr-tr-top"><b>${esc(x.e.league.name)}</b><span class="cc-dim"> &middot; week ${x.wk0 || '—'}</span><span class="cc-num ${val >= 0 ? 'sr-pos' : 'sr-neg'}">${val === x.now ? sgn(x.now, 2) : sgn(x.net, 0) + ' pts'}</span></div><div class="sr-tr-sides">Got ${names(x.got, x.picks.got)} &middot; gave ${names(x.gave, x.picks.gave)}${val === x.now && x.then != null ? ` <span class="cc-dim">(${sgn(x.then, 2)} when made)</span>` : ''}</div></li>`;
       const bestT = valTrades.slice().sort((a, b) => b.now - a.now).slice(0, 3).filter(x => x.now > 0);
       const worstT = valTrades.slice().sort((a, b) => a.now - b.now).slice(0, 3).filter(x => x.now < 0);
-      const helped = trades.filter(x => x.ptsFor || x.ptsGave).sort((a, b) => b.net - a.net).slice(0, 3).filter(x => x.net > 0);
+      const helped = trades.filter(x => x.war > 0).sort((a, b) => b.war - a.war).slice(0, 3);
+      const hurt = trades.filter(x => x.war < 0).sort((a, b) => a.war - b.war).slice(0, 3);
+      const warTotal = trades.reduce((a, x) => a + (x.war || 0), 0);
 
       // Portfolio movers.
       const mv = {};
-      leagues.forEach(L => Object.entries(L.movers).forEach(([pid, o]) => { const m = mv[pid] || (mv[pid] = { id: pid, d: 0, lg: 0, traded: 0 }); m.d += o.d; m.lg++; if (o.since === 'trade') m.traded++; }));
+      leagues.forEach(L => Object.entries(L.movers).forEach(([pid, o]) => { const m = mv[pid] || (mv[pid] = { id: pid, d: 0, raw: 0, lg: 0, traded: 0 }); m.d += o.d; m.raw += o.raw; m.lg++; if (o.since === 'trade') m.traded++; }));
       const mvArr = Object.values(mv);
       const mvList = (arr) => arr.length ? `<ol class="rc-list rc-plist">${arr.map(o => `<li>${hs(o.id)}${esc(pName(dict, o.id))} <span class="cc-dim">&nbsp;${o.lg} league${o.lg === 1 ? '' : 's'}${o.traded ? ', ' + o.traded + ' by trade' : ''}</span><span class="cc-num ${o.d >= 0 ? 'sr-pos' : 'sr-neg'}">${sgn(o.d, 2)}</span></li>`).join('')}</ol>` : '<p class="rc-line">No value history for this season yet.</p>';
       const gainers = mvArr.slice().sort((a, b) => b.d - a.d).slice(0, 5).filter(o => o.d > 0.005);
       const losers = mvArr.slice().sort((a, b) => a.d - b.d).slice(0, 5).filter(o => o.d < -0.005);
-      const totalMv = mvArr.reduce((a, o) => a + o.d, 0);
+      const totalMv = mvArr.reduce((a, o) => a + o.d, 0), totalRaw = mvArr.reduce((a, o) => a + o.raw, 0);
 
       return `
         <div class="sr-head"><div><b>${season} season</b> <span class="cc-dim">through week ${lastWeek}</span></div>
@@ -43181,7 +43257,7 @@
           <div class="rc-tile"><div class="rc-k">Luck</div><div class="rc-v">${sgn(sum('luck'))}</div><div class="rc-s">wins over what your scores earned</div></div>
           <div class="rc-tile"><div class="rc-k">Lineups</div><div class="rc-v">${eff != null ? Math.round(eff * 100) + '%' : '—'}</div><div class="rc-s">of the best possible, ${Math.round(sum('opt') - sum('pf'))} pts left on benches</div></div>
           <div class="rc-tile"><div class="rc-k">Close games</div><div class="rc-v">${rec(leagues.reduce((a, L) => a + L.close[0], 0), leagues.reduce((a, L) => a + L.close[1], 0))}</div><div class="rc-s">decided by under 5</div></div>
-          ${mvArr.length ? `<div class="rc-tile${totalMv >= 0 ? ' rc-win' : ' rc-loss'}"><div class="rc-k">Portfolio value</div><div class="rc-v">${sgn(totalMv, 1)}</div><div class="rc-s">since the season started</div></div>` : ''}
+          ${mvArr.length ? `<div class="rc-tile${totalMv >= 0 ? ' rc-win' : ' rc-loss'}"><div class="rc-k">Portfolio vs market</div><div class="rc-v">${sgn(totalMv, 1)}</div><div class="rc-s">${sgn(totalRaw, 1)} before adjusting for the whole market</div></div>` : ''}
           ${money ? `<div class="rc-tile rc-win"><div class="rc-k">Winnings</div><div class="rc-v">$${money.toLocaleString()}</div><div class="rc-s">from titles</div></div>` : ''}
         </div>
         <table class="sr-table"><thead><tr><th>League</th><th>${anyPO ? 'Finish' : 'Playoffs'}</th><th>Record</th><th>Points</th><th>All-play</th><th>Luck</th><th>Best week</th></tr></thead><tbody>
@@ -43201,12 +43277,14 @@
           <div><div class="pp-scen-label">Bailed you out (theirs, under projection)</div>${plist(topBy(agP, 'over', false), 'over')}</div>
         </div>
 
-        <h3 class="sr-h">Trades</h3>
-        <div class="rc-grid">
-          <div><div class="pp-scen-label">Most profitable (value today)</div>${bestT.length ? `<ol class="rc-list sr-trades">${bestT.map(x => tradeLi(x, x.now)).join('')}</ol>` : '<p class="rc-line">None in the black yet.</p>'}</div>
-          <div><div class="pp-scen-label">Least profitable (value today)</div>${worstT.length ? `<ol class="rc-list sr-trades">${worstT.map(x => tradeLi(x, x.now)).join('')}</ol>` : '<p class="rc-line">None in the red.</p>'}</div>
-          <div><div class="pp-scen-label">Helped you this season (points since)</div>${helped.length ? `<ol class="rc-list sr-trades">${helped.map(x => tradeLi(x, x.net)).join('')}</ol>` : '<p class="rc-line">Nothing yet.</p>'}</div>
-        </div>
+        <h3 class="sr-h">Trades <span class="cc-dim" style="font-size:13px;font-family:inherit">${trades.length} this season &middot; ${sgn(valTrades.reduce((a, x) => a + x.now, 0), 2)} value today &middot; ${sgn(warTotal)} wins</span></h3>
+        <div class="pp-scen-label">Most profitable (value today)</div>
+        ${cardsOf(bestT) || '<p class="rc-line">None in the black yet.</p>'}
+        <div class="pp-scen-label">Least profitable (value today)</div>
+        ${cardsOf(worstT) || '<p class="rc-line">None in the red.</p>'}
+        <div class="pp-scen-label">Won you games this season</div>
+        ${cardsOf(helped, x => x.war) || '<p class="rc-line">None has added a win yet.</p>'}
+        ${hurt.length ? `<div class="pp-scen-label">Cost you games this season</div>${cardsOf(hurt, x => x.war)}` : ''}
 
         <h3 class="sr-h">Portfolio</h3>
         <div class="rc-grid">
@@ -43217,15 +43295,15 @@
             ${byLuck.length && byLuck[byLuck.length - 1].luck < -0.5 ? `<li>Unluckiest: <b>${esc(byLuck[byLuck.length - 1].e.league.name)}</b>, ${Math.abs(byLuck[byLuck.length - 1].luck).toFixed(1)} wins short.</li>` : ''}
             ${bestWk ? `<li>Best week: <b>${bestWk.best.pts.toFixed(1)}</b> in ${esc(bestWk.e.league.name)}, week ${bestWk.best.wk}.</li>` : ''}
             ${bench && bench.opt - bench.pf > 0 ? `<li>Most left on the bench: <b>${esc(bench.e.league.name)}</b>, ${Math.round(bench.opt - bench.pf)} pts.</li>` : ''}
-            ${trades.length ? `<li>${trades.length} trade${trades.length === 1 ? '' : 's'} this season, ${sgn(valTrades.reduce((a, x) => a + x.now, 0), 2)} in value today.</li>` : ''}
           </ul></div>
         </div>
-        <p class="pp-note">Records, all-play and luck are regular-season weeks. Luck is your wins against the wins your weekly scores would have earned against the whole league. Projection lists add up each player's points over or under his projection, week by week, in each league's scoring. Trade value is what each side is worth today; a pick not yet used is priced as a pick. "Points since" is what the players you got scored in your lineup after the trade, against what the players you sent scored in anyone's lineup. Portfolio value counts each player from the start of the season, or from the day you traded for him. Finishes come from Sleeper's playoff bracket.</p>`;
+        <p class="pp-note">Records, all-play and luck are regular-season weeks. Luck is your wins against the wins your weekly scores would have earned against the whole league. Projection lists add up each player's points over or under his projection, week by week, in each league's scoring. Trade value is what each side is worth today; a draft pick that has not been made yet is valued at what that pick is worth today, both then and now, so it adds nothing to how a trade aged. Wins replays every regular-season week since the trade without it: the players you got leave the lineup and the best player you would still have had (your bench, or whoever you sent away, at what he really scored) takes the slot. Portfolio counts every player on your rosters now, from the start of the season or the day you traded for him, against the whole market: values across the board fell over the season, so each starting value is scaled to today's total first. Trades are not in it; they have their own line above. Finishes come from Sleeper's playoff bracket.</p>`;
     }
 
     async function render() {
       const my = ++token;
       if (!cache) box.innerHTML = '<div class="ld-loading">Putting the season together&hellip;</div>';
+      if (!document.querySelector('#tradeGrid .trade-card') && window.renderRealTrades) { try { await window.renderRealTrades(); } catch (e) {} }
       const data = await gather();
       if (my !== token) return;
       if (!data) { box.innerHTML = '<div class="rb-empty">No finished weeks yet.</div>'; return; }
