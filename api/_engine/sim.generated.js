@@ -2457,10 +2457,12 @@ export function createSimEngine(host) {
           if (made) { playoffCounts[id]++; madeIdx[idxOf[id]] = true; }
           if (i < byeSlots) { byeCounts[id]++; byeIdx[idxOf[id]] = true; }
         }
+        let runCombo = null;
         if (schedule.length) {
           const key = wonSide[0].join(',');
-          const c = combos[key] || (combos[key] = { n: 0, made: new Array(n).fill(0), bye: new Array(n).fill(0) });
-          c.n++;
+          const c = combos[key] || (combos[key] = { n: 0, made: new Array(n).fill(0), bye: new Array(n).fill(0),
+            title: new Array(n).fill(0), final: new Array(n).fill(0), third: new Array(n).fill(0) });
+          c.n++; runCombo = c;
           for (let i = 0; i < n; i++) { if (madeIdx[i]) c.made[i]++; if (byeIdx[i]) c.bye[i]++; }
         }
         // The field, seeded, into the bracket slots.
@@ -2474,8 +2476,8 @@ export function createSimEngine(host) {
           // The last two still standing are the championship game, whoever
           // wins it.
           if (n1 === 2) {
-            if (alive[0] >= 0) finalCounts[model[alive[0]].id]++;
-            if (alive[1] >= 0) finalCounts[model[alive[1]].id]++;
+            if (alive[0] >= 0) { finalCounts[model[alive[0]].id]++; if (runCombo) runCombo.final[alive[0]]++; }
+            if (alive[1] >= 0) { finalCounts[model[alive[1]].id]++; if (runCombo) runCombo.final[alive[1]]++; }
           }
           let m1 = 0;
           // The semifinal's two losers meet for third place.
@@ -2529,12 +2531,14 @@ export function createSimEngine(host) {
             const [ta, tb] = semiLost;
             const e3 = sbNormalCdf((seasonMean[ta] - seasonMean[tb]) / SB_SIGMA_FALLBACK);
             const p3 = Math.min(0.99, Math.max(0.01, e3));
-            thirdCounts[model[ppRandom() < p3 ? ta : tb].id]++;
+            const w3 = ppRandom() < p3 ? ta : tb;
+            thirdCounts[model[w3].id]++;
+            if (runCombo) runCombo.third[w3]++;
           }
           for (let k = 0; k < m1; k++) alive[k] = nextAlive[k];
           n1 = m1;
         }
-        if (alive[0] >= 0) titleCounts[model[alive[0]].id]++;
+        if (alive[0] >= 0) { titleCounts[model[alive[0]].id]++; if (runCombo) runCombo.title[alive[0]]++; }
   
         for (let i = 0; i < n; i++) {
           const b = Math.max(0, Math.min(ctx.regularWeeks, Math.round(h2h[i])));
@@ -2625,9 +2629,12 @@ export function createSimEngine(host) {
         }));
       });
       const nextCombos = Object.keys(combos).map(key => {
-        const c = combos[key], made = {}, bye = {};
-        model.forEach((m, i) => { made[m.id] = c.made[i] / c.n; bye[m.id] = c.bye[i] / c.n; });
-        return { sides: key.split(',').map(Number), n: c.n, made, bye };
+        const c = combos[key], made = {}, bye = {}, title = {}, final = {}, third = {};
+        model.forEach((m, i) => {
+          made[m.id] = c.made[i] / c.n; bye[m.id] = c.bye[i] / c.n;
+          title[m.id] = c.title[i] / c.n; final[m.id] = c.final[i] / c.n; third[m.id] = c.third[i] / c.n;
+        });
+        return { sides: key.split(',').map(Number), n: c.n, made, bye, title, final, third };
       });
   
       const ifWinProb = {}, ifLossProb = {};
