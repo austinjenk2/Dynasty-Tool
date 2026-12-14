@@ -23954,6 +23954,15 @@
     // 2nd and 3rd place, beside the title payout above (which stays the
     // 1st-place number everything already reads).
     const DESK_PLACE_KEY = 'deskPlacePayout_v1';
+    const DESK_BUYIN_KEY = 'deskBuyin_v1';
+    window.deskBuyin = (leagueId) => {
+      try { const v = JSON.parse(localStorage.getItem(DESK_BUYIN_KEY) || '{}')[leagueId]; return v == null || v === '' ? null : Number(v); } catch (e) { return null; }
+    };
+    window.deskSetBuyin = (leagueId, value) => {
+      let all = {}; try { all = JSON.parse(localStorage.getItem(DESK_BUYIN_KEY) || '{}'); } catch (e) {}
+      if (value === '' || value == null || !Number.isFinite(Number(value))) delete all[leagueId]; else all[leagueId] = Math.max(0, Number(value));
+      try { localStorage.setItem(DESK_BUYIN_KEY, JSON.stringify(all)); } catch (e) {}
+    };
     window.deskPlacePayout = (leagueId, place) => {
       if (Number(place) === 1) return window.deskTitlePayout(leagueId);
       try { const v = (JSON.parse(localStorage.getItem(DESK_PLACE_KEY) || '{}')[leagueId] || {})[place]; return v == null || v === '' ? null : Number(v); } catch (e) { return null; }
@@ -24691,6 +24700,11 @@
               value="${net == null ? '' : net}"
               data-league-id="${sbFieldEsc(e.league.league_id)}" data-season="${sbFieldEsc(String(season))}">
           </div>
+          <div class="rb-money-input-wrap" title="Your buy-in for this league. Fills 1st, 2nd and 3rd with 8x, 3x and 1x of it">
+            <span>Buy-in $</span>
+            <input type="number" step="1" min="0" class="rb-buyin-input rb-payout-input" placeholder="0" style="width:76px"
+              value="${window.deskBuyin(e.league.league_id) == null ? '' : window.deskBuyin(e.league.league_id)}" data-league-id="${sbFieldEsc(e.league.league_id)}">
+          </div>
           ${[1, 2, 3].map(pl => {
             const v = pl === 1 ? pay : window.deskPlacePayout(e.league.league_id, pl);
             return `<div class="rb-money-input-wrap" title="What finishing ${['', '1st', '2nd', '3rd'][pl]} in this league pays you">
@@ -24701,7 +24715,27 @@
           }).join('')}
         </div>`;
       }).join('');
-      listEl.querySelectorAll('.rb-payout-input').forEach(input => {
+      // A buy-in fills the three payouts at 8x, 3x and 1x. A payout typed
+      // by hand stays; an empty one, or one still at the old buy-in's
+      // default, takes the new default.
+      const MULT = { 1: 8, 2: 3, 3: 1 };
+      listEl.querySelectorAll('.rb-buyin-input').forEach(input => {
+        input.addEventListener('change', () => {
+          const lid = input.dataset.leagueId, prev = window.deskBuyin(lid), v = input.value.trim();
+          window.deskSetBuyin(lid, v);
+          const n = Number(v);
+          if (v !== '' && Number.isFinite(n)) [1, 2, 3].forEach(pl => {
+            const cur = window.deskPlacePayout(lid, pl);
+            if (cur == null || cur === 0 || (prev != null && cur === prev * MULT[pl])) {
+              window.deskSetPlacePayout(lid, pl, String(n * MULT[pl]));
+              const box = listEl.querySelector(`.rb-payout-input[data-league-id="${CSS.escape(lid)}"][data-place="${pl}"]`);
+              if (box) box.value = String(n * MULT[pl]);
+            }
+          });
+          if (window.renderDeskRecap) window.renderDeskRecap();
+        });
+      });
+      listEl.querySelectorAll('.rb-payout-input:not(.rb-buyin-input)').forEach(input => {
         input.addEventListener('change', () => {
           window.deskSetPlacePayout(input.dataset.leagueId, Number(input.dataset.place) || 1, input.value.trim());
           if (window.renderDeskRecap) window.renderDeskRecap();
