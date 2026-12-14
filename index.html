@@ -14349,7 +14349,26 @@
   let ready = false, timer = null;
   const ls = window.localStorage;
   const proto = Storage.prototype, protoSet = proto.setItem, protoRemove = proto.removeItem;
-  const rawSet = (k, v) => protoSet.call(ls, k, v), rawRemove = (k) => protoRemove.call(ls, k);
+  // Storage full: drop the site's own caches (player list, snapshots,
+  // histories -- all re-downloadable), biggest first, and try again. Your
+  // settings and account are never dropped.
+  const KEEP = new Set(SYNC_KEYS.concat(['dynastyToolSleeperUser', STAMP]));
+  function setWithRoom(store, k, v) {
+    for (let tries = 0; ; tries++) {
+      try { protoSet.call(store, k, v); return; } catch (e) {
+        if (tries >= 40 || !/quota/i.test(String(e && (e.name + ' ' + e.message)))) throw e;
+        let big = null, size = 0;
+        for (let i = 0; i < store.length; i++) {
+          const key = store.key(i); if (key === k || KEEP.has(key)) continue;
+          const len = (store.getItem(key) || '').length;
+          if (len > size) { size = len; big = key; }
+        }
+        if (!big) throw e;
+        protoRemove.call(store, big);
+      }
+    }
+  }
+  const rawSet = (k, v) => setWithRoom(ls, k, v), rawRemove = (k) => protoRemove.call(ls, k);
   const user = () => {
     try { const u = JSON.parse(ls.getItem('dynastyToolSleeperUser') || 'null'); const n = u && (u.username || u.display_name); return n ? String(n) : null; } catch (e) { return null; }
   };
@@ -14367,7 +14386,7 @@
   // Hooked on the prototype: assigning ls.setItem directly is stored as an
   // item named "setItem" by some browsers instead of replacing the method.
   proto.setItem = function (k, v) {
-    protoSet.call(this, k, v);
+    if (this === ls) setWithRoom(this, k, v); else protoSet.call(this, k, v);
     if (this === ls) { if (SYNC.has(k)) schedule(); if (k === 'dynastyToolSleeperUser') pull(); }
   };
   proto.removeItem = function (k) { protoRemove.call(this, k); if (this === ls && SYNC.has(k)) schedule(); };
