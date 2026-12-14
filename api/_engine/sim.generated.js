@@ -2115,7 +2115,31 @@ export function createSimEngine(host) {
           };
         }).filter(w => w.pairs.length),
         seed: 'season|' + leagueId + '|' + league.season + '|' + (entry.week || 0),
+        liveWeek, liveMean: null, liveSd: null,
       };
+      // The week being played, once it has started: each team's score is
+      // drawn around its live projected finish -- points already scored plus
+      // what its unfinished starters project -- with the spread only of what
+      // is left to play. Before, the week stayed on pregame projections until
+      // its last game ended, so a Monday night lead never moved the odds.
+      if (liveWeek && !liveWeekFinal) {
+        const ms = weeks[liveWeek - 1];
+        if (Array.isArray(ms) && ms.some(m => (ppMatchupPoints(league, m)) > 0)) {
+          const espn = window.__gcEspnGameData || null;
+          const mOf = (id) => ms.find(x => x.roster_id === id);
+          const mean = model.map(m => {
+            const mm = mOf(m.id);
+            if (!mm) return null;
+            try { const v = sbMatchupProjectedTotal(mm, null, league, espn, liveWeek); return Number.isFinite(v) && v > 0 ? v : null; } catch (e) { return null; }
+          });
+          const sd = model.map(m => {
+            const mm = mOf(m.id);
+            if (!mm) return 0;
+            try { const v = sbStartersRemainingVar(mm, null, league, espn, liveWeek); return Number.isFinite(v) && v > 0 ? Math.sqrt(v) : 0; } catch (e) { return 0; }
+          });
+          if (mean.some(v => v != null)) { ctx.liveMean = mean; ctx.liveSd = sd; }
+        }
+      }
   
       const out = await ppRunSimsAsync(ctx, null);
       out.ctx = ctx;
@@ -2307,8 +2331,8 @@ export function createSimEngine(host) {
       // bolted on afterwards that could disagree with it.
       const bracketSize = (function (n) { let b = 1; while (b < n) b *= 2; return b; })(Math.max(1, playoffTeams));
       const bracketOrder = ppBracketOrder(bracketSize);
-      const finalCounts = {}, titleCounts = {};
-      model.forEach(m => { finalCounts[m.id] = 0; titleCounts[m.id] = 0; });
+      const finalCounts = {}, titleCounts = {}, thirdCounts = {};
+      model.forEach(m => { finalCounts[m.id] = 0; titleCounts[m.id] = 0; thirdCounts[m.id] = 0; });
       const alive = new Array(bracketSize).fill(-1);
       const nextAlive = new Array(bracketSize).fill(-1);
   
@@ -2381,6 +2405,11 @@ export function createSimEngine(host) {
             // leaves that week on the season level.
             drawn[i] = Math.max(0, seasonMean[i] + weekShift[w][i] + m.sd * ppRandNormal());
           }
+          if (ctx.liveMean && schedule[w].week === ctx.liveWeek) {
+            for (let i = 0; i < n; i++) {
+              if (ctx.liveMean[i] != null) drawn[i] = Math.max(0, ctx.liveMean[i] + ctx.liveSd[i] * ppRandNormal());
+            }
+          }
           const pairs = schedule[w].pairs;
           for (let j = 0; j < pairs.length; j++) {
             const ia = pairs[j][0], ib = pairs[j][1];
@@ -2449,6 +2478,8 @@ export function createSimEngine(host) {
             if (alive[1] >= 0) finalCounts[model[alive[1]].id]++;
           }
           let m1 = 0;
+          // The semifinal's two losers meet for third place.
+          const semis = n1 === 4, semiLost = [];
           for (let k = 0; k < n1; k += 2) {
             const ia2 = alive[k], ib2 = alive[k + 1];
             if (ia2 < 0) { nextAlive[m1++] = ib2; continue; }
@@ -2490,7 +2521,15 @@ export function createSimEngine(host) {
             // print. This is a display convention carried over, not a
             // calibration knob -- the spread above does that work.
             const pWin2 = Math.min(0.99, Math.max(0.01, edge2));
-            nextAlive[m1++] = ppRandom() < pWin2 ? ia2 : ib2;
+            const aWins2 = ppRandom() < pWin2;
+            nextAlive[m1++] = aWins2 ? ia2 : ib2;
+            if (semis) semiLost.push(aWins2 ? ib2 : ia2);
+          }
+          if (semis && semiLost.length === 2) {
+            const [ta, tb] = semiLost;
+            const e3 = sbNormalCdf((seasonMean[ta] - seasonMean[tb]) / SB_SIGMA_FALLBACK);
+            const p3 = Math.min(0.99, Math.max(0.01, e3));
+            thirdCounts[model[ppRandom() < p3 ? ta : tb].id]++;
           }
           for (let k = 0; k < m1; k++) alive[k] = nextAlive[k];
           n1 = m1;
@@ -2531,11 +2570,12 @@ export function createSimEngine(host) {
       }
   
       const slotProb = {}, playoffProb = {}, byeProb = {}, avgSeed = {};
-      const seedProb = {}, projWins = {}, finalProb = {}, titleProb = {}, winDist = {};
+      const seedProb = {}, projWins = {}, finalProb = {}, titleProb = {}, thirdProb = {}, winDist = {};
       model.forEach(m => {
         const id = m.id;
         finalProb[id] = finalCounts[id] / PP_SIM_RUNS;
         titleProb[id] = titleCounts[id] / PP_SIM_RUNS;
+        thirdProb[id] = thirdCounts[id] / PP_SIM_RUNS;
         winDist[id] = h2hCounts[id].map(c => c / PP_SIM_RUNS);
         slotProb[id] = slotCounts[id].map(c => c / PP_SIM_RUNS);
         seedProb[id] = seedCounts[id].map(c => c / PP_SIM_RUNS);
@@ -2601,7 +2641,7 @@ export function createSimEngine(host) {
   
       return {
         slotProb, playoffProb, byeProb, avgSeed, seedProb, projWins,
-        finalProb, titleProb, bracketSize, winDist,
+        finalProb, titleProb, thirdProb, bracketSize, winDist,
         ifWinProb, ifLossProb, games, winOdds, nextCombos,
         teamCount, playoffTeams, byeSlots,
         regularWeeks: ctx.regularWeeks, regularGames: ctx.regularGames,
@@ -2840,6 +2880,7 @@ export function createSimEngine(host) {
         topSeedOdds: cur.seedProb && cur.seedProb[rosterId] ? cur.seedProb[rosterId][0] : null,
         reachFinal: cur.finalProb ? cur.finalProb[rosterId] : null,
         title: cur.titleProb ? cur.titleProb[rosterId] : null,
+        third: cur.thirdProb ? cur.thirdProb[rosterId] : null,
         winDist: cur.winDist ? cur.winDist[rosterId] : null,
         regularWeeks: cur.regularWeeks,
         // Games, not weeks: a median league plays two a week, so the losses
