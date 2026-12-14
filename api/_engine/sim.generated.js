@@ -1601,13 +1601,18 @@ export function createSimEngine(host) {
       // that week alone.
       const remainingWeekNumbers = [];
       for (let i = 0; i < regularWeeks; i++) if (!played[i]) remainingWeekNumbers.push(i + 1);
+      // The playoff weeks too: each bracket round is priced off the lineups
+      // the teams can actually field that week.
+      const playoffWeekNumbers = [];
+      for (let w = regularWeeks + 1; w <= Math.min(18, regularWeeks + 3); w++) playoffWeekNumbers.push(w);
+      const poLevelById = {};
       const weekProjMaps = {};
       if (window.sleeperGetWeekProjections) {
         // Sequential on purpose. These are league-wide payloads and this
         // runs for every league; firing nine at once per league is how a
         // sync starves the requests that matter. The per-week cache means
         // the second league through pays nothing.
-        for (const w of remainingWeekNumbers) {
+        for (const w of remainingWeekNumbers.concat(playoffWeekNumbers)) {
           try {
             const pm = await window.sleeperGetWeekProjections(league.season, w);
             if (pm && Object.keys(pm).length) weekProjMaps[w] = pm;
@@ -1690,6 +1695,20 @@ export function createSimEngine(host) {
           const bb = bbById[r.roster_id];
           if (bb) opt = bb.mean;
           if (wkCount) weekLevelById[r.roster_id] = perWeek;
+          // Each playoff week's best lineup, as a difference from this
+          // roster's overall level (the same scale weekDelta uses).
+          const poLv = {}, poVals = [];
+          playoffWeekNumbers.forEach(w => {
+            const pm = weekProjMaps[w];
+            if (!pm) return;
+            const v = ppHealthyProjection(startable, league, weeksLeftForInjury, pm);
+            if (v != null && v > 0) { poLv[w] = v; poVals.push(v); }
+          });
+          if (poVals.length) {
+            const base = wkCount ? wkSum / wkCount : poVals.reduce((a, b) => a + b, 0) / poVals.length;
+            const d = {}; Object.keys(poLv).forEach(w => { d[w] = poLv[w] - base; });
+            poLevelById[r.roster_id] = d;
+          }
           if (opt != null && opt > 0) { strengthById[r.roster_id] = opt; optSum += opt; optCount++; }
           // Depth, measured on the same pass. Deliberately NOT put through
           // the realism rescale below: that rescale exists to move the
@@ -2022,6 +2041,7 @@ export function createSimEngine(host) {
           id: r.roster_id,
           mean: projectedMean,
           weekDelta,
+          poDelta: poLevelById[r.roster_id] || {},
           sd, tau,
           weeksPlayed: n,
           // Off the results when they cover at least as many games as
@@ -2137,7 +2157,18 @@ export function createSimEngine(host) {
             if (!mm) return 0;
             try { const v = sbStartersRemainingVar(mm, null, league, espn, liveWeek); return Number.isFinite(v) && v > 0 ? Math.sqrt(v) : 0; } catch (e) { return 0; }
           });
-          if (mean.some(v => v != null)) { ctx.liveMean = mean; ctx.liveSd = sd; }
+          if (mean.some(v => v != null)) {
+            ctx.liveMean = mean; ctx.liveSd = sd;
+            // The same spread the Slate's win % uses for each game, so the
+            // season odds and the Slate agree on what tonight's game is.
+            const wk = ctx.schedule.find(x => x.week === liveWeek);
+            if (wk && typeof sbMatchupSigma === 'function') {
+              ctx.livePairSigma = wk.pairs.map(([ia, ib]) => {
+                const ma = mOf(model[ia].id), mb = mOf(model[ib].id);
+                try { const v = ma && mb ? sbMatchupSigma(ma, mb, null, league, espn, liveWeek) : null; return Number.isFinite(v) && v > 0 ? v : null; } catch (e) { return null; }
+              });
+            }
+          }
         }
       }
   
@@ -2364,6 +2395,24 @@ export function createSimEngine(host) {
       const weekShift = schedule.map(wk => model.map(m =>
         (m.weekDelta && m.weekDelta[wk.week] != null) ? m.weekDelta[wk.week] : 0));
       const seasonMean = new Array(n).fill(0);
+      // The bracket, priced round by round. Each round is that playoff week's
+      // game: each team's level plus how its best lineup that week compares
+      // with its usual one, against the matchup spread widened by how unsure
+      // both levels are. The level is NOT the per-season draw used for the
+      // regular season -- carrying one lucky draw through every round made
+      // a favourite win its semifinal and its final together, which stacked
+      // title odds onto the top teams.
+      const PP_MAX_ROUNDS = 5;
+      const roundStr = [], roundTau2 = model.map(m => (m.tau || 0) * (m.tau || 0));
+      for (let rr = 0; rr < PP_MAX_ROUNDS; rr++) {
+        const wk = (ctx.regularWeeks || 0) + 1 + rr;
+        roundStr.push(model.map(m => m.mean + ((m.poDelta && m.poDelta[wk] != null) ? m.poDelta[wk] : 0)));
+      }
+      const ppPlayoffWin = (rr, ia, ib) => {
+        const str = roundStr[Math.min(rr, PP_MAX_ROUNDS - 1)];
+        const spread = Math.sqrt(SB_SIGMA_FALLBACK * SB_SIGMA_FALLBACK + roundTau2[ia] + roundTau2[ib]);
+        return Math.min(0.99, Math.max(0.01, sbNormalCdf((str[ia] - str[ib]) / spread)));
+      };
       // Scratch space for the weekly median, sorted in place each week
       // rather than allocated 1,500 times.
       const medianScratch = new Array(n).fill(0);
@@ -2408,6 +2457,18 @@ export function createSimEngine(host) {
           if (ctx.liveMean && schedule[w].week === ctx.liveWeek) {
             for (let i = 0; i < n; i++) {
               if (ctx.liveMean[i] != null) drawn[i] = Math.max(0, ctx.liveMean[i] + ctx.liveSd[i] * ppRandNormal());
+            }
+            // Head to head: the margin drawn with the Slate's own spread, so
+            // the chance each side wins is exactly the Slate's win %.
+            if (ctx.livePairSigma) {
+              const lp = schedule[w].pairs;
+              for (let j = 0; j < lp.length; j++) {
+                const sg = ctx.livePairSigma[j], ia = lp[j][0], ib = lp[j][1];
+                if (!sg || ctx.liveMean[ia] == null || ctx.liveMean[ib] == null) continue;
+                const half = sg * ppRandNormal() / 2;
+                drawn[ia] = ctx.liveMean[ia] + half;
+                drawn[ib] = ctx.liveMean[ib] - half;
+              }
             }
           }
           const pairs = schedule[w].pairs;
@@ -2472,6 +2533,7 @@ export function createSimEngine(host) {
           alive[k] = seed <= playoffTeams && standings[seed - 1]
             ? idxOf[standings[seed - 1].id] : -1;
         }
+        let round = 0;
         while (n1 > 1) {
           // The last two still standing are the championship game, whoever
           // wins it.
@@ -2516,27 +2578,21 @@ export function createSimEngine(host) {
             // them played, which is precisely a playoff game's state when
             // it is simulated. Favourites land in the sixties and low
             // seventies on their own, with nothing holding them there.
-            const spread2 = SB_SIGMA_FALLBACK;
-            const edge2 = sbNormalCdf((seasonMean[ia2] - seasonMean[ib2]) / spread2);
-            // The same 1-99 bounds sbWinProbability uses, so the bracket
-            // cannot claim a certainty the matchup screen would refuse to
-            // print. This is a display convention carried over, not a
-            // calibration knob -- the spread above does that work.
-            const pWin2 = Math.min(0.99, Math.max(0.01, edge2));
+            const pWin2 = ppPlayoffWin(round, ia2, ib2);
             const aWins2 = ppRandom() < pWin2;
             nextAlive[m1++] = aWins2 ? ia2 : ib2;
             if (semis) semiLost.push(aWins2 ? ib2 : ia2);
           }
           if (semis && semiLost.length === 2) {
             const [ta, tb] = semiLost;
-            const e3 = sbNormalCdf((seasonMean[ta] - seasonMean[tb]) / SB_SIGMA_FALLBACK);
-            const p3 = Math.min(0.99, Math.max(0.01, e3));
+            const p3 = ppPlayoffWin(round + 1, ta, tb);
             const w3 = ppRandom() < p3 ? ta : tb;
             thirdCounts[model[w3].id]++;
             if (runCombo) runCombo.third[w3]++;
           }
           for (let k = 0; k < m1; k++) alive[k] = nextAlive[k];
           n1 = m1;
+          round++;
         }
         if (alive[0] >= 0) { titleCounts[model[alive[0]].id]++; if (runCombo) runCombo.title[alive[0]]++; }
   
