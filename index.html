@@ -3388,6 +3388,7 @@
   #rbMoneyList { padding-bottom: 18px; }
   .rb-money-row { padding: 10px 0; display: grid !important; grid-template-columns: minmax(180px, 1fr) repeat(5, max-content); column-gap: 28px; align-items: center; }
   .rb-money-row .rb-money-input-wrap { justify-content: flex-end; }
+  .rb-sync-line { font-size: 12px; color: var(--faint); padding: 4px 0 8px; }
   .rb-ev { min-width: 130px; text-align: right; color: var(--faint); font-weight: 700; }
   .rb-ev b { color: var(--ink); font-size: 15px; margin-left: 4px; }
   .rb-money-row .rb-money-input-wrap span { min-width: 58px; text-align: right; }
@@ -14347,42 +14348,74 @@
   const SYNC = new Set(SYNC_KEYS), STAMP = 'deskSyncAt_v1';
   let ready = false, timer = null;
   const ls = window.localStorage;
-  const rawSet = ls.setItem.bind(ls), rawRemove = ls.removeItem.bind(ls);
+  const proto = Storage.prototype, protoSet = proto.setItem, protoRemove = proto.removeItem;
+  const rawSet = (k, v) => protoSet.call(ls, k, v), rawRemove = (k) => protoRemove.call(ls, k);
   const user = () => {
-    try { const u = JSON.parse(ls.getItem('dynastyToolSleeperUser') || 'null'); return u && u.username ? String(u.username) : null; } catch (e) { return null; }
+    try { const u = JSON.parse(ls.getItem('dynastyToolSleeperUser') || 'null'); const n = u && (u.username || u.display_name); return n ? String(n) : null; } catch (e) { return null; }
   };
+  window.deskSyncState = { status: 'starting' };
   const snapshot = () => { const d = {}; SYNC_KEYS.forEach(k => { const v = ls.getItem(k); if (v != null) d[k] = v; }); return d; };
   function push() {
     const u = user(); if (!u || !ready) return;
     fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, data: snapshot() }) })
-      .then(r => r.json()).then(j => { if (j && j.updated_at) rawSet(STAMP, String(Date.parse(j.updated_at))); }).catch(() => {});
+      .then(r => r.json()).then(j => {
+        if (j && j.updated_at) { rawSet(STAMP, String(Date.parse(j.updated_at))); window.deskSyncState = { status: 'saved', at: Date.now(), user: u }; }
+        else window.deskSyncState = { status: 'error', error: (j && j.error) || 'save failed', user: u };
+      }).catch(e => { window.deskSyncState = { status: 'error', error: String(e && e.message || e), user: u }; });
   }
   const schedule = () => { if (!ready) return; rawSet(STAMP, String(Date.now())); clearTimeout(timer); timer = setTimeout(push, 1500); };
-  ls.setItem = function (k, v) { rawSet(k, v); if (SYNC.has(k)) schedule(); if (k === 'dynastyToolSleeperUser') pull(); };
-  ls.removeItem = function (k) { rawRemove(k); if (SYNC.has(k)) schedule(); };
+  // Hooked on the prototype: assigning ls.setItem directly is stored as an
+  // item named "setItem" by some browsers instead of replacing the method.
+  proto.setItem = function (k, v) {
+    protoSet.call(this, k, v);
+    if (this === ls) { if (SYNC.has(k)) schedule(); if (k === 'dynastyToolSleeperUser') pull(); }
+  };
+  proto.removeItem = function (k) { protoRemove.call(this, k); if (this === ls && SYNC.has(k)) schedule(); };
+  function apply(j) {
+    let changed = false;
+    SYNC_KEYS.forEach(k => {
+      const v = j.data[k];
+      if (v == null) { if (ls.getItem(k) != null) { rawRemove(k); changed = true; } }
+      else if (ls.getItem(k) !== v) { rawSet(k, v); changed = true; }
+    });
+    rawSet(STAMP, String(Date.parse(j.updated_at) || Date.now()));
+    return changed;
+  }
+  // A browser that has never synced reads the saved copy before the page
+  // draws (a single quick request), so it starts right instead of loading
+  // twice.
+  (function firstRead() {
+    const u = user();
+    if (!u || Number(ls.getItem(STAMP))) return;
+    try {
+      const x = new XMLHttpRequest();
+      x.open('GET', '/api/settings?u=' + encodeURIComponent(u), false);
+      x.send();
+      if (x.status === 200) {
+        const j = JSON.parse(x.responseText);
+        if (j && j.data && typeof j.data === 'object') { apply(j); window.deskSyncState = { status: 'loaded', user: u }; }
+      }
+    } catch (e) {}
+  })();
   function pull() {
-    const u = user(); if (!u) { ready = true; return; }
-    fetch('/api/settings?u=' + encodeURIComponent(u)).then(r => r.ok ? r.json() : null).then(j => {
+    const u = user(); if (!u) { ready = true; window.deskSyncState = { status: 'no account' }; return; }
+    fetch('/api/settings?u=' + encodeURIComponent(u)).then(r => r.ok ? r.json() : r.json().then(j => { throw new Error(j && j.error || ('HTTP ' + r.status)); })).then(j => {
       const local = Number(ls.getItem(STAMP)) || 0;
       if (j && j.data && typeof j.data === 'object') {
         const at = Date.parse(j.updated_at) || 0;
         if (at > local) {
-          let changed = false;
-          SYNC_KEYS.forEach(k => {
-            const v = j.data[k];
-            if (v == null) { if (ls.getItem(k) != null) { rawRemove(k); changed = true; } }
-            else if (ls.getItem(k) !== v) { rawSet(k, v); changed = true; }
-          });
-          rawSet(STAMP, String(at));
+          const changed = apply(j);
           ready = true;
+          window.deskSyncState = { status: 'loaded', user: u };
           if (changed && !sessionStorage.getItem('deskSyncReloaded')) { sessionStorage.setItem('deskSyncReloaded', '1'); location.reload(); }
           return;
         }
       }
       ready = true;
+      window.deskSyncState = { status: 'in sync', user: u };
       // Nothing on the server yet, or this browser is newer: send it up.
       if (!j || !j.data || local > (Date.parse(j.updated_at) || 0)) push();
-    }).catch(() => { ready = true; });
+    }).catch(e => { ready = true; window.deskSyncState = { status: 'error', error: String(e && e.message || e), user: u }; });
   }
   window.deskSyncPush = () => { ready = true; push(); };
   pull();
@@ -24058,18 +24091,20 @@
     const deskSeedOwner = (leagueId) => {
       try {
         const u = JSON.parse(localStorage.getItem('dynastyToolSleeperUser') || 'null');
-        if (!u || !/^ausj2$/i.test(u.username || '')) return;
+        if (!u || !/^ausj2$/i.test(u.username || u.display_name || '')) return;
         const e = (window.sleeperLeagueData || {})[leagueId] || Object.values(window.sleeperLeagueData || {}).find(x => x && x.league && x.league.league_id === leagueId);
         const row = e && e.league && DESK_OWNER_MONEY[deskOwnerKey(e.league.name)];
         if (!row) return;
         const rd = (k) => { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (x) { return {}; } };
-        const b = rd(DESK_BUYIN_KEY); if (!Number(b[leagueId])) b[leagueId] = row[0];
-        const t = rd('deskTitlePayout_v1'); if (!t[leagueId]) t[leagueId] = row[1];
+        const b = rd(DESK_BUYIN_KEY);
+        if (!Number(b[leagueId])) { b[leagueId] = row[0]; localStorage.setItem(DESK_BUYIN_KEY, JSON.stringify(b)); }
+        const t = rd('deskTitlePayout_v1');
+        if (!t[leagueId]) { t[leagueId] = row[1]; localStorage.setItem('deskTitlePayout_v1', JSON.stringify(t)); }
         const pl = rd(DESK_PLACE_KEY); const pr = pl[leagueId] || {};
-        if (!pr[2]) pr[2] = row[2]; if (!pr[3]) pr[3] = row[3]; pl[leagueId] = pr;
-        localStorage.setItem(DESK_BUYIN_KEY, JSON.stringify(b));
-        localStorage.setItem('deskTitlePayout_v1', JSON.stringify(t));
-        localStorage.setItem(DESK_PLACE_KEY, JSON.stringify(pl));
+        if (!pr[2] || !pr[3]) {
+          if (!pr[2]) pr[2] = row[2]; if (!pr[3]) pr[3] = row[3]; pl[leagueId] = pr;
+          localStorage.setItem(DESK_PLACE_KEY, JSON.stringify(pl));
+        }
       } catch (x) {}
     };
     window.deskBuyin = (leagueId) => {
@@ -24809,7 +24844,11 @@
         return;
       }
       const sorted = [...entries].sort((a, b) => a.league.name.localeCompare(b.league.name));
-      listEl.innerHTML = sorted.map(e => {
+      const ss = window.deskSyncState || {};
+      const syncLine = `<div class="rb-sync-line">${ss.status === 'error'
+        ? `Not saving to your account right now (${sbFieldEsc(ss.error || 'error')}). Changes stay in this browser.`
+        : ss.user ? `Saved to your account (${sbFieldEsc(ss.user)}), so these follow you to any browser.` : 'Connect your Sleeper account to save these to it.'}</div>`;
+      listEl.innerHTML = syncLine + sorted.map(e => {
         const season = e.league.season;
         const net = rbGetNet(e.league.league_id, season);
         const pay = window.deskTitlePayout ? window.deskTitlePayout(e.league.league_id) : null;
@@ -24853,9 +24892,11 @@
         input.addEventListener('input', () => {
           const lid = input.dataset.leagueId, prev = window.deskBuyin(lid), v = input.value.trim();
           window.deskSetBuyin(lid, v);
+          // Typing a buy-in sets all three to 8-3-1 of it. Edit a payout
+          // afterwards to change just that one.
+          const n = Number(v);
           [1, 2, 3].forEach(pl => {
-            const raw = pl === 1 ? deskRawTitle(lid) : (() => { try { const x = (JSON.parse(localStorage.getItem(DESK_PLACE_KEY) || '{}')[lid] || {})[pl]; return x == null || x === '' ? null : Number(x); } catch (e) { return null; } })();
-            if (raw != null && prev != null && raw === prev * MULT[pl]) window.deskSetPlacePayout(lid, pl, '');
+            window.deskSetPlacePayout(lid, pl, v !== '' && Number.isFinite(n) ? String(n * MULT[pl]) : '');
             const box = listEl.querySelector(`.rb-payout-input[data-league-id="${CSS.escape(lid)}"][data-place="${pl}"]`);
             const cur = window.deskPlacePayout(lid, pl);
             if (box) box.value = cur == null ? '' : String(cur);
@@ -26571,6 +26612,9 @@
       // placeholder name, which would otherwise read as an already-connected
       // user on a fresh visit. Replace it with a real call to action.
       userChip.textContent = 'Enter ID here';
+      // First visit: ask for the Sleeper username before anything else.
+      // (After the mode chooser, if that is showing; it opens this itself.)
+      if (getSiteMode && getSiteMode()) setTimeout(() => { connectPanel.hidden = false; usernameInput.focus(); }, 0);
     }
 
     // First-run mode chooser -- once picked, it's remembered (localStorage)
