@@ -3251,6 +3251,17 @@
   .sb-live-layout.sb-no-live { grid-template-columns: 1fr !important; }
   .sb-live-layout.sb-no-live > .sb-feed-col { display: none; }
   /* ---- Live box (top of the Slate's right column) ---- */
+  .sk-box { background: var(--surface); border: 1px solid var(--border); border-left: 5px solid #7c3aed; border-radius: 12px; margin: 0 0 14px; overflow: hidden; }
+  .sk-head { padding: 10px 16px; font-weight: 800; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: #6d28d9; border-bottom: 1px solid var(--border); }
+  .sk-head span { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--muted); margin-left: 6px; }
+  .sk-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) 170px 60px 130px; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .sk-row:last-child { border-bottom: 0; }
+  .sk-lg { font-weight: 700; } .sk-vs { color: var(--muted); }
+  .sk-sc { font-variant-numeric: tabular-nums; } .sk-sc b { font-size: 15px; }
+  .sk-proj { display: block; font-size: 11px; color: var(--muted); }
+  .sk-p { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; } .sk-p.up { color: #15803d; } .sk-p.down { color: #b91c1c; }
+  .sk-st { font-weight: 800; color: #6d28d9; } .sk-st span { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
+  @media (max-width: 800px) { .sk-row { grid-template-columns: 1fr 1fr; } }
   .sbl-box { background: var(--surface, #fff); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-bottom: 14px; color: var(--ink); }
   .sbl-head { padding: 10px 14px; font-weight: 700; font-size: 15px; border-bottom: 1px solid var(--border); }
   .sbl-head span { color: var(--muted); font-weight: 500; margin-left: 4px; }
@@ -6909,6 +6920,7 @@
         <div class="sb-live-main">
         <div class="sb-split">
         <div class="sb-split-list">
+        <div id="sbStakes" hidden></div>
         <div class="sb-grid" id="sbGrid">
 
           <div class="sb-card">
@@ -14908,6 +14920,18 @@
           byPlayer[id] = byPlayer[id] || { for: [], against: [] };
           byPlayer[id].against.push(entry.league.name);
         });
+        // Stakes mode (temporary): starters in other teams' games that
+        // decide your playoff spot or bye, and a points-race rival's.
+        const sk = isCurrentWeek && window.deskStakesOn && window.deskStakesOn() && window.deskStakesMap
+          ? (window.deskStakesMap(entries, rgEspnGameData, week) || {})[entry.league.league_id] : null;
+        if (sk) {
+          const put = (m, side) => sbContributorIds(m, entry.league, rgProjMapForStarters, rgEspnGameData, week).forEach(id => {
+            byPlayer[id] = byPlayer[id] || { for: [], against: [] };
+            if (!byPlayer[id].for.includes(entry.league.name) && !byPlayer[id].against.includes(entry.league.name)) byPlayer[id][side].push(entry.league.name);
+          });
+          sk.others.forEach(o => { put(o.root, 'for'); put(o.vs, 'against'); });
+          if (sk.rival) put(sk.rival.m, 'against');
+        }
       });
 
       return Object.keys(byPlayer).map(id => {
@@ -21389,6 +21413,18 @@
           byPlayer[id] = byPlayer[id] || { for: [], against: [] };
           byPlayer[id].against.push(entry.league.name);
         });
+        // Stakes mode (temporary): starters in other teams' games that
+        // decide your playoff spot or bye, and a points-race rival's.
+        const sk = isCurrentWeek && window.deskStakesOn && window.deskStakesOn() && window.deskStakesMap
+          ? (window.deskStakesMap(entries, rgEspnGameData, week) || {})[entry.league.league_id] : null;
+        if (sk) {
+          const put = (m, side) => sbContributorIds(m, entry.league, rgProjMapForStarters, rgEspnGameData, week).forEach(id => {
+            byPlayer[id] = byPlayer[id] || { for: [], against: [] };
+            if (!byPlayer[id].for.includes(entry.league.name) && !byPlayer[id].against.includes(entry.league.name)) byPlayer[id][side].push(entry.league.name);
+          });
+          sk.others.forEach(o => { put(o.root, 'for'); put(o.vs, 'against'); });
+          if (sk.rival) put(sk.rival.m, 'against');
+        }
       });
 
       const rowsData = Object.keys(byPlayer).map(id => {
@@ -33414,6 +33450,146 @@
   // four thousand lineup rebuilds every twenty seconds, which is the page
   // going unresponsive. Thirty-six now, and the plays just read the map.
   window.__sbExposureIndex = window.__sbExposureIndex || { at: 0, map: null };
+  // ---- Stakes mode: TEMPORARY, week 14 of 2026 -------------------------
+  // For the owner's account only, until Wednesday morning. The Rooting
+  // Score normally prices a player by how much a point of his moves your
+  // own matchups' win probability. This prices him by how much it moves
+  // what you actually care about this week -- making the playoffs plus
+  // getting a bye -- which brings in OTHER teams' games (a result that
+  // decides your bye or your last playoff spot) and the points race in a
+  // league where you need to stay ahead of one team on points for.
+  const DESK_STAKES_UNTIL = Date.UTC(2026, 11, 16, 14);   // Wed Dec 16, morning ET
+  const DESK_STAKES_PF_RIVALS = [{ league: /ottoman/i, team: /kyan/i }];
+  function deskStakesOn() {
+    if (Date.now() > DESK_STAKES_UNTIL) return false;
+    try {
+      const u = JSON.parse(localStorage.getItem('dynastyToolSleeperUser') || 'null');
+      return !!(u && /^ausj2$/i.test(u.username || ''));
+    } catch (e) { return false; }
+  }
+  window.deskStakesOn = deskStakesOn;
+  // Your value (playoff odds plus bye odds) given one side of game j wins,
+  // averaged over every simulated combination of this week's results.
+  function deskStakesValue(cur, me, j, side) {
+    if (cur.nextCombos && cur.nextCombos.length) {
+      let n = 0, h = 0;
+      cur.nextCombos.forEach(c => { if (c.sides[j] === side) { n += c.n; h += c.n * (((c.made || {})[me] || 0) + ((c.bye || {})[me] || 0)); } });
+      if (n) return h / n;
+    }
+    const g = cur.games && cur.games[0] && cur.games[0].games[j];
+    const o = g && (side === 0 ? g.playoffIfA : g.playoffIfB);
+    return o && o[me] != null ? o[me] : null;
+  }
+  function deskPairState(league, mA, mB, espnGameData, week) {
+    try {
+      const a = sbMatchupProjectedTotal(mA, null, league, espnGameData, week);
+      const b = sbMatchupProjectedTotal(mB, null, league, espnGameData, week);
+      return { margin: (Number.isFinite(a) && Number.isFinite(b)) ? a - b : 0, sigma: sbMatchupSigma(mA, mB, null, league, espnGameData, week), a, b };
+    } catch (e) { return { margin: 0, sigma: null }; }
+  }
+  // Per league: the stake on your own game, and every other game whose
+  // result moves you, with the side to root for.
+  function deskStakesFor(entry, espnGameData, week) {
+    const lid = entry.league.league_id;
+    const m = (window.__ppPickModel || {})[lid], cur = m && m.current;
+    const me = entry.roster && entry.roster.roster_id;
+    const start = (entry.league.settings && entry.league.settings.playoff_week_start) || 15;
+    if (Number(entry.week) >= start) return { mine: 1, others: [], rival: null };
+    if (!cur || !cur.games || !cur.games[0]) return null;
+    const g0 = cur.games[0].games, out = { mine: null, others: [], rival: null };
+    const ms = entry.allMatchups || [];
+    const mOf = (rid) => ms.find(x => x.roster_id === rid);
+    g0.forEach((g, j) => {
+      const va = deskStakesValue(cur, me, j, 0), vb = deskStakesValue(cur, me, j, 1);
+      if (va == null || vb == null) return;
+      if (g.a === me || g.b === me) { out.mine = Math.abs(g.a === me ? va - vb : vb - va); return; }
+      const d = va - vb;
+      // Under 3% is simulation noise, not a game that matters.
+      if (Math.abs(d) < 0.03) return;
+      const root = d > 0 ? g.a : g.b, vs = d > 0 ? g.b : g.a;
+      const mR = mOf(root), mV = mOf(vs);
+      if (!mR || !mV) return;
+      out.others.push({ root: mR, vs: mV, stake: Math.abs(d), state: deskPairState(entry.league, mR, mV, espnGameData, week) });
+    });
+    // The points race: if you win, staying ahead of this team on points for
+    // is what the result is worth. Priced as the chance you win, times what
+    // a win is worth, on the curve of the season-long points gap.
+    DESK_STAKES_PF_RIVALS.forEach(rv => {
+      if (!rv.league.test(entry.league.name || '')) return;
+      const users = entry.users || [];
+      const rr = (entry.allRosters || []).find(r => {
+        const u = users.find(x => x.user_id === r.owner_id);
+        return u && (rv.team.test(u.display_name || '') || rv.team.test(u.username || '') || rv.team.test((u.metadata && u.metadata.team_name) || ''));
+      });
+      if (!rr || rr.roster_id === me) return;
+      const mK = mOf(rr.roster_id);
+      if (!mK || !entry.myMatchup) return;
+      const pf = (r) => (Number(r.settings && r.settings.fpts) || 0) + (Number(r.settings && r.settings.fpts_decimal) || 0) / 100;
+      const st = deskPairState(entry.league, entry.myMatchup, mK, espnGameData, week);
+      const mine = sbLiveStateFor(entry, espnGameData, week);
+      const pWin = mine && mine.sigma > 0 ? sbWinProbRaw(mine.margin, 0, mine.sigma) / 100 : 0.5;
+      out.rival = { m: mK, stake: pWin * (out.mine != null ? out.mine : 1), state: { margin: pf(entry.roster) - pf(rr) + (st.margin || 0), sigma: st.sigma } };
+    });
+    if (out.mine == null) out.mine = 1;
+    return out;
+  }
+  const deskStakesCache = { at: 0, key: '', map: {} };
+  function deskStakesMap(source, espnGameData, week) {
+    const key = String(week) + '|' + source.length;
+    if (deskStakesCache.key === key && Date.now() - deskStakesCache.at < 10000) return deskStakesCache.map;
+    const map = {};
+    source.forEach(e => { if (e.myMatchup && e.oppMatchup) { const st = deskStakesFor(e, espnGameData, week); if (st) map[e.league.league_id] = st; } });
+    deskStakesCache.at = Date.now(); deskStakesCache.key = key; deskStakesCache.map = map;
+    return map;
+  }
+  window.deskStakesMap = deskStakesMap;
+
+  // The same games on the Slate: who to root for in the games that are not
+  // yours but decide your bye or your last playoff spot, and the points
+  // race. Temporary, with the rest of stakes mode.
+  window.deskSlateStakes = function () {
+    const box = document.getElementById('sbStakes');
+    if (!box) return;
+    if (!deskStakesOn()) { box.hidden = true; return; }
+    const espn = window.__gcEspnGameData || null, week = window.__sleeperLiveWeek;
+    const entries = (typeof gcVisibleLeagueEntries === 'function' ? gcVisibleLeagueEntries() : []);
+    const map = deskStakesMap(entries, espn, week);
+    const fe = (t) => sbFieldEsc(t == null ? '' : String(t));
+    const nameOf = (e, m) => {
+      const r = (e.allRosters || []).find(x => x.roster_id === m.roster_id);
+      const u = r && (e.users || []).find(x => x.user_id === r.owner_id);
+      return (u && ((u.metadata && u.metadata.team_name) || u.display_name)) || ('Team ' + m.roster_id);
+    };
+    const pts = (m) => (Number(m.custom_points != null ? m.custom_points : m.points) || 0).toFixed(1);
+    const pct = (st) => st && st.sigma > 0 ? Math.round(sbWinProbRaw(st.margin, 0, st.sigma)) : null;
+    const rows = [];
+    entries.forEach(e => {
+      const sk = map[e.league.league_id];
+      if (!sk) return;
+      sk.others.forEach(o => {
+        const p = pct(o.state);
+        rows.push({ stake: o.stake, html: `<div class="sk-row"><div class="sk-lg">${fe(e.league.name)}</div>
+          <div class="sk-m"><span class="sk-root">Root for <b>${fe(nameOf(e, o.root))}</b></span> <span class="sk-vs">vs ${fe(nameOf(e, o.vs))}</span></div>
+          <div class="sk-sc"><b>${pts(o.root)}</b> &ndash; ${pts(o.vs)}<span class="sk-proj">proj ${Number.isFinite(o.state.a) ? o.state.a.toFixed(1) : '—'} &ndash; ${Number.isFinite(o.state.b) ? o.state.b.toFixed(1) : '—'}</span></div>
+          <div class="sk-p ${p == null ? '' : p >= 50 ? 'up' : 'down'}">${p == null ? '—' : p + '%'}</div>
+          <div class="sk-st">${Math.round(o.stake * 100)}% <span>playoff + bye odds riding</span></div></div>` });
+      });
+      if (sk.rival) {
+        const st = sk.rival.state, lead = st.margin;
+        const ahead = st.sigma > 0 ? Math.round(sbWinProbRaw(lead, 0, st.sigma)) : null;
+        rows.push({ stake: sk.rival.stake, html: `<div class="sk-row"><div class="sk-lg">${fe(e.league.name)}</div>
+          <div class="sk-m"><span class="sk-root">Stay ahead of <b>${fe(nameOf(e, sk.rival.m))}</b> on points</span> <span class="sk-vs">root against his team</span></div>
+          <div class="sk-sc">${lead >= 0 ? 'Ahead by' : 'Behind by'} <b>${Math.abs(lead).toFixed(1)}</b><span class="sk-proj">projected finish, season points</span></div>
+          <div class="sk-p ${ahead == null ? '' : ahead >= 50 ? 'up' : 'down'}">${ahead == null ? '—' : ahead + '%'}</div>
+          <div class="sk-st">${Math.round(sk.rival.stake * 100)}% <span>riding, if you win</span></div></div>` });
+      }
+    });
+    if (!rows.length) { box.hidden = true; return; }
+    rows.sort((a, b) => b.stake - a.stake);
+    box.hidden = false;
+    box.innerHTML = `<div class="sk-box"><div class="sk-head">Games that matter tonight <span>not yours, but they decide your playoff spots and byes</span></div>${rows.map(r => r.html).join('')}</div>`;
+  };
+
   function sbExposureIndex(espnGameData, week, entries) {
     const cache = window.__sbExposureIndex;
     // Keyed on the week, and on whether somebody handed us that week's own
@@ -33421,7 +33597,7 @@
     // with the league memberships of the week being played -- which is how
     // the leagues you are in THIS week turned up again inside a future
     // week's breakdown, and why the totals built on them were wrong.
-    const key = (week == null ? 'live' : String(week)) + (entries ? '|given' : '');
+    const key = (week == null ? 'live' : String(week)) + (entries ? '|given' : '') + (deskStakesOn() ? '|stakes' : '');
     if (cache.map && cache.key === key && Date.now() - cache.at < 10000) return cache.map;
     const __t0 = performance.now();
     const map = new Map();
@@ -33440,11 +33616,22 @@
     const source = entries && entries.length
       ? entries
       : (typeof gcVisibleLeagueEntries === 'function' ? gcVisibleLeagueEntries() : []);
+    const stakes = deskStakesOn() ? deskStakesMap(source, espnGameData, week) : null;
     source.forEach(entry => {
       if (!entry.myMatchup || !entry.oppMatchup) return;
       const state = sbLiveStateFor(entry, espnGameData, week);
-      gcSideIds(entry.myMatchup, entry.league).forEach(pid => add(pid, { entry, onMySide: true, state }));
-      gcSideIds(entry.oppMatchup, entry.league).forEach(pid => add(pid, { entry, onMySide: false, state }));
+      const sk = stakes && stakes[entry.league.league_id];
+      const stake = sk ? sk.mine : undefined;
+      gcSideIds(entry.myMatchup, entry.league).forEach(pid => add(pid, { entry, onMySide: true, state, stake }));
+      gcSideIds(entry.oppMatchup, entry.league).forEach(pid => add(pid, { entry, onMySide: false, state, stake }));
+      if (!sk) return;
+      // Other teams' games, and the points race. Marked `other`, so a play
+      // in one of them never moves the win % on your own matchup's card.
+      sk.others.forEach(o => {
+        gcSideIds(o.root, entry.league).forEach(pid => add(pid, { entry, onMySide: true, state: o.state, stake: o.stake, other: true }));
+        gcSideIds(o.vs, entry.league).forEach(pid => add(pid, { entry, onMySide: false, state: o.state, stake: o.stake, other: true }));
+      });
+      if (sk.rival) gcSideIds(sk.rival.m, entry.league).forEach(pid => add(pid, { entry, onMySide: false, state: sk.rival.state, stake: sk.rival.stake, other: true }));
     });
     cache.at = Date.now();
     cache.key = key;
@@ -33463,7 +33650,7 @@
     const week = o.week != null ? o.week : window.__gcWeek;
     const leagues = [];
     let perPoint = 0;
-    (sbExposureIndex(espnGameData, week, o.entries).get(playerId) || []).forEach(({ entry: e, onMySide, state }) => {
+    (sbExposureIndex(espnGameData, week, o.entries).get(playerId) || []).forEach(({ entry: e, onMySide, state, stake, other }) => {
       // sbSwingFor already signs this: points added to your opponent's
       // side lower your win probability, so a player you are facing comes
       // back negative without anything here flipping him. A settled
@@ -33474,7 +33661,7 @@
       // those points. Exact win probability throughout -- a 90% game that
       // his five points push to 93% is +0.6 a point, where the one-point
       // slope read it as if every point moved it as much as the first.
-      const m = onMySide ? e.myMatchup : e.oppMatchup;
+      const m = other ? null : (onMySide ? e.myMatchup : e.oppMatchup);
       const pp = (m && m.players_points) || {};
       let rem = 0;
       try {
@@ -33482,7 +33669,7 @@
         rem = Math.max(0, (Number(live) || 0) - (Number(pp[playerId]) || 0));
       } catch (err) { rem = 0; }
       const step = Math.max(SB_LEVERAGE_STEP, rem);
-      const lev = sbSwingFor(state, step, onMySide) / step;
+      const lev = sbSwingFor(state, step, onMySide) / step * (stake != null ? stake : 1);
       leagues.push({
         name: e.league.name,
         leagueId: e.league.league_id,
@@ -33515,7 +33702,8 @@
     // the margin is simply today's, which is only the right answer for a
     // play that has just this second landed.
     const since = o.marginSince || null;
-    (sbExposureIndex(espnGameData, week, o.entries).get(playerId) || []).forEach(({ entry: e, onMySide, state }) => {
+    (sbExposureIndex(espnGameData, week, o.entries).get(playerId) || []).forEach(({ entry: e, onMySide, state, other }) => {
+      if (other) return;
       // Scored in this league's settings, not on the house line: the same
       // catch is worth 1.0 more in full PPR than in half, and this league
       // is the one whose matchup is being decided.
@@ -44434,6 +44622,7 @@
       return out;
     }
     window.deskSlateSwings = () => {
+      if (window.deskSlateStakes) { try { window.deskSlateStakes(); } catch (e) {} }
       const cards = Array.from(document.querySelectorAll('#sbGrid .sb-card-v2[data-sleeper-league-id]'));
       const rows = cards.map(c => {
         const e = (window.sleeperLeagueData || {})[c.dataset.sleeperLeagueId];
