@@ -33568,6 +33568,8 @@
       if (!sk) return;
       sk.others.forEach(o => {
         const p = pct(o.state);
+        // A game already decided either way has nothing left to root for.
+        if (p == null || p <= 2 || p >= 98) return;
         rows.push({ stake: o.stake, html: `<div class="sk-row"><div class="sk-lg">${fe(e.league.name)}</div>
           <div class="sk-m"><span class="sk-root">Root for <b>${fe(nameOf(e, o.root))}</b></span> <span class="sk-vs">vs ${fe(nameOf(e, o.vs))}</span></div>
           <div class="sk-sc"><b>${pts(o.root)}</b> &ndash; ${pts(o.vs)}<span class="sk-proj">proj ${Number.isFinite(o.state.a) ? o.state.a.toFixed(1) : '—'} &ndash; ${Number.isFinite(o.state.b) ? o.state.b.toFixed(1) : '—'}</span></div>
@@ -33577,7 +33579,7 @@
       if (sk.rival) {
         const st = sk.rival.state, lead = st.margin;
         const ahead = st.sigma > 0 ? Math.round(sbWinProbRaw(lead, 0, st.sigma)) : null;
-        rows.push({ stake: sk.rival.stake, html: `<div class="sk-row"><div class="sk-lg">${fe(e.league.name)}</div>
+        if (ahead != null && ahead > 2 && ahead < 98) rows.push({ stake: sk.rival.stake, html: `<div class="sk-row"><div class="sk-lg">${fe(e.league.name)}</div>
           <div class="sk-m"><span class="sk-root">Stay ahead of <b>${fe(nameOf(e, sk.rival.m))}</b> on points</span> <span class="sk-vs">root against his team</span></div>
           <div class="sk-sc">${lead >= 0 ? 'Ahead by' : 'Behind by'} <b>${Math.abs(lead).toFixed(1)}</b><span class="sk-proj">projected finish, season points</span></div>
           <div class="sk-p ${ahead == null ? '' : ahead >= 50 ? 'up' : 'down'}">${ahead == null ? '—' : ahead + '%'}</div>
