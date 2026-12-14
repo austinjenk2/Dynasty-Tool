@@ -29002,7 +29002,31 @@
         };
       }).filter(w => w.pairs.length),
       seed: 'season|' + leagueId + '|' + league.season + '|' + (entry.week || 0),
+      liveWeek, liveMean: null, liveSd: null,
     };
+    // The week being played, once it has started: each team's score is
+    // drawn around its live projected finish -- points already scored plus
+    // what its unfinished starters project -- with the spread only of what
+    // is left to play. Before, the week stayed on pregame projections until
+    // its last game ended, so a Monday night lead never moved the odds.
+    if (liveWeek && !liveWeekFinal) {
+      const ms = weeks[liveWeek - 1];
+      if (Array.isArray(ms) && ms.some(m => (ppMatchupPoints(league, m)) > 0)) {
+        const espn = window.__gcEspnGameData || null;
+        const mOf = (id) => ms.find(x => x.roster_id === id);
+        const mean = model.map(m => {
+          const mm = mOf(m.id);
+          if (!mm) return null;
+          try { const v = sbMatchupProjectedTotal(mm, null, league, espn, liveWeek); return Number.isFinite(v) && v > 0 ? v : null; } catch (e) { return null; }
+        });
+        const sd = model.map(m => {
+          const mm = mOf(m.id);
+          if (!mm) return 0;
+          try { const v = sbStartersRemainingVar(mm, null, league, espn, liveWeek); return Number.isFinite(v) && v > 0 ? Math.sqrt(v) : 0; } catch (e) { return 0; }
+        });
+        if (mean.some(v => v != null)) { ctx.liveMean = mean; ctx.liveSd = sd; }
+      }
+    }
 
     const out = await ppRunSimsAsync(ctx, null);
     out.ctx = ctx;
@@ -29308,6 +29332,11 @@
           // Zero for a week whose projections could not be read, which
           // leaves that week on the season level.
           drawn[i] = Math.max(0, seasonMean[i] + weekShift[w][i] + m.sd * ppRandNormal());
+        }
+        if (ctx.liveMean && schedule[w].week === ctx.liveWeek) {
+          for (let i = 0; i < n; i++) {
+            if (ctx.liveMean[i] != null) drawn[i] = Math.max(0, ctx.liveMean[i] + ctx.liveSd[i] * ppRandNormal());
+          }
         }
         const pairs = schedule[w].pairs;
         for (let j = 0; j < pairs.length; j++) {
@@ -30174,7 +30203,10 @@
     // And whether the week being played has finished, so the last whistle
     // re-runs the odds at once rather than at the next half hour.
     const fin = window.__ppLiveWeekFinal && window.__ppLiveWeekFinal[league.season + '_' + (entry.week || 0)] ? 'F' : '';
-    return [league.league_id, league.season, entry.week || 0, (h >>> 0).toString(36), ppDataBucket(), fin].join('|');
+    // While games are on, every ten minutes: the week being played now
+    // counts at its live scores, and those move all game long.
+    const liveB = (typeof deskTempo === 'function' && deskTempo() === 'live' && !fin) ? 'L' + Math.floor(Date.now() / 600000) : '';
+    return [league.league_id, league.season, entry.week || 0, (h >>> 0).toString(36), ppDataBucket(), fin, liveB].join('|');
   }
 
   // Exposed so the rebuild gate can be checked without a live Sunday.

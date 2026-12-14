@@ -2115,7 +2115,31 @@ export function createSimEngine(host) {
           };
         }).filter(w => w.pairs.length),
         seed: 'season|' + leagueId + '|' + league.season + '|' + (entry.week || 0),
+        liveWeek, liveMean: null, liveSd: null,
       };
+      // The week being played, once it has started: each team's score is
+      // drawn around its live projected finish -- points already scored plus
+      // what its unfinished starters project -- with the spread only of what
+      // is left to play. Before, the week stayed on pregame projections until
+      // its last game ended, so a Monday night lead never moved the odds.
+      if (liveWeek && !liveWeekFinal) {
+        const ms = weeks[liveWeek - 1];
+        if (Array.isArray(ms) && ms.some(m => (ppMatchupPoints(league, m)) > 0)) {
+          const espn = window.__gcEspnGameData || null;
+          const mOf = (id) => ms.find(x => x.roster_id === id);
+          const mean = model.map(m => {
+            const mm = mOf(m.id);
+            if (!mm) return null;
+            try { const v = sbMatchupProjectedTotal(mm, null, league, espn, liveWeek); return Number.isFinite(v) && v > 0 ? v : null; } catch (e) { return null; }
+          });
+          const sd = model.map(m => {
+            const mm = mOf(m.id);
+            if (!mm) return 0;
+            try { const v = sbStartersRemainingVar(mm, null, league, espn, liveWeek); return Number.isFinite(v) && v > 0 ? Math.sqrt(v) : 0; } catch (e) { return 0; }
+          });
+          if (mean.some(v => v != null)) { ctx.liveMean = mean; ctx.liveSd = sd; }
+        }
+      }
   
       const out = await ppRunSimsAsync(ctx, null);
       out.ctx = ctx;
@@ -2380,6 +2404,11 @@ export function createSimEngine(host) {
             // Zero for a week whose projections could not be read, which
             // leaves that week on the season level.
             drawn[i] = Math.max(0, seasonMean[i] + weekShift[w][i] + m.sd * ppRandNormal());
+          }
+          if (ctx.liveMean && schedule[w].week === ctx.liveWeek) {
+            for (let i = 0; i < n; i++) {
+              if (ctx.liveMean[i] != null) drawn[i] = Math.max(0, ctx.liveMean[i] + ctx.liveSd[i] * ppRandNormal());
+            }
           }
           const pairs = schedule[w].pairs;
           for (let j = 0; j < pairs.length; j++) {
