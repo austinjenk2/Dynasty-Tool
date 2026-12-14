@@ -23964,6 +23964,7 @@
     };
     window.deskDefaultPayout = deskDefaultPayout;
     const deskRawTitle = (leagueId) => {
+      deskSeedOwner(leagueId);
       try { const v = JSON.parse(localStorage.getItem(DESK_PAYOUT_KEY) || '{}')[leagueId]; return v == null || v === '' ? null : Number(v); } catch (e) { return null; }
     };
     window.deskTitlePayout = (leagueId) => {
@@ -23974,7 +23975,46 @@
     // 1st-place number everything already reads).
     const DESK_PLACE_KEY = 'deskPlacePayout_v1';
     const DESK_BUYIN_KEY = 'deskBuyin_v1';
+    // The owner's confirmed buy-ins and payouts (Dec 2026), so they are
+    // there on any device signed in as AusJ2. Seeded once per league into
+    // the same stores Settings edits; anything changed afterwards wins.
+    // [buy-in, 1st, 2nd, 3rd], keyed by league name.
+    const DESK_OWNER_MONEY = {
+      '1776': [50, 450, 100, 50], 'bdge dynasty league 53': [100, 800, 300, 100],
+      'blitz dynasty football': [100, 800, 300, 100], 'blockbuster dynasty': [75, 600, 225, 75],
+      'degens from up country': [15, 120, 45, 15], 'dynasty - globo gym v avg joes': [100, 800, 300, 100],
+      'dynasty is life': [100, 800, 300, 100], 'empire entertainment': [50, 175, 75, 50],
+      'fantasy football anonymous': [50, 400, 150, 50], 'flames in football': [50, 400, 150, 50],
+      'grandpa phil': [50, 400, 150, 50], 'ottoman': [75, 675, 150, 75],
+      'pure potential invitational 2': [50, 400, 100, 50], 'purple people': [100, 550, 250, 100],
+      'statchasers bestball & chill 5.0 [dynasty bb] $35': [35, 190, 80, 30],
+      'studs and duds': [50, 400, 150, 50], 'sunday crew': [50, 400, 150, 50],
+      "the doctor's": [25, 200, 75, 25], 'turkey bowl': [50, 400, 150, 50],
+    };
+    const deskOwnerKey = (name) => String(name || '').toLowerCase().replace(/[\u2018\u2019]/g, "'")
+      .replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim();
+    const deskSeedOwner = (leagueId) => {
+      try {
+        const u = JSON.parse(localStorage.getItem('dynastyToolSleeperUser') || 'null');
+        if (!u || !/^ausj2$/i.test(u.username || '')) return;
+        const done = JSON.parse(localStorage.getItem('deskOwnerMoneySeeded_v1') || '{}');
+        if (done[leagueId]) return;
+        const e = (window.sleeperLeagueData || {})[leagueId] || Object.values(window.sleeperLeagueData || {}).find(x => x && x.league && x.league.league_id === leagueId);
+        const row = e && e.league && DESK_OWNER_MONEY[deskOwnerKey(e.league.name)];
+        if (!row) return;
+        const rd = (k) => { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (x) { return {}; } };
+        const b = rd(DESK_BUYIN_KEY); if (b[leagueId] == null) b[leagueId] = row[0];
+        const t = rd('deskTitlePayout_v1'); if (!t[leagueId]) t[leagueId] = row[1];
+        const pl = rd(DESK_PLACE_KEY); const pr = pl[leagueId] || {};
+        if (!pr[2]) pr[2] = row[2]; if (!pr[3]) pr[3] = row[3]; pl[leagueId] = pr;
+        localStorage.setItem(DESK_BUYIN_KEY, JSON.stringify(b));
+        localStorage.setItem('deskTitlePayout_v1', JSON.stringify(t));
+        localStorage.setItem(DESK_PLACE_KEY, JSON.stringify(pl));
+        done[leagueId] = 1; localStorage.setItem('deskOwnerMoneySeeded_v1', JSON.stringify(done));
+      } catch (x) {}
+    };
     window.deskBuyin = (leagueId) => {
+      deskSeedOwner(leagueId);
       try { const v = JSON.parse(localStorage.getItem(DESK_BUYIN_KEY) || '{}')[leagueId]; return v == null || v === '' ? null : Number(v); } catch (e) { return null; }
     };
     window.deskSetBuyin = (leagueId, value) => {
@@ -23985,6 +24025,7 @@
     window.deskPlacePayout = (leagueId, place) => {
       if (Number(place) === 1) return window.deskTitlePayout(leagueId);
       let v = null;
+      deskSeedOwner(leagueId);
       try { const x = (JSON.parse(localStorage.getItem(DESK_PLACE_KEY) || '{}')[leagueId] || {})[place]; v = x == null || x === '' ? null : Number(x); } catch (e) {}
       return v == null || v === 0 ? (deskDefaultPayout(leagueId, place) != null ? deskDefaultPayout(leagueId, place) : v) : v;
     };
