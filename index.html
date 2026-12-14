@@ -3381,7 +3381,7 @@
   #rbMoneyList { padding-bottom: 18px; }
   .rb-money-row { padding: 10px 0; }
   .rb-money-input-wrap { display: flex; align-items: center; gap: 4px; color: var(--faint); font-weight: 700; }
-  .rb-money-input { width: 90px; font-size: 14px; font-weight: 700; color: var(--ink); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--bg); }
+  .rb-money-input, .rb-payout-input { width: 90px; font-size: 14px; font-weight: 700; color: var(--ink); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--bg); }
   .toggle-switch { position: relative; display: inline-block; width: 42px; height: 24px; flex-shrink: 0; }
   .toggle-switch input { opacity: 0; width: 0; height: 0; }
   .toggle-slider {
@@ -23951,6 +23951,21 @@
     window.deskTitlePayout = (leagueId) => {
       try { const v = JSON.parse(localStorage.getItem(DESK_PAYOUT_KEY) || '{}')[leagueId]; return v == null || v === '' ? null : Number(v); } catch (e) { return null; }
     };
+    // 2nd and 3rd place, beside the title payout above (which stays the
+    // 1st-place number everything already reads).
+    const DESK_PLACE_KEY = 'deskPlacePayout_v1';
+    window.deskPlacePayout = (leagueId, place) => {
+      if (Number(place) === 1) return window.deskTitlePayout(leagueId);
+      try { const v = (JSON.parse(localStorage.getItem(DESK_PLACE_KEY) || '{}')[leagueId] || {})[place]; return v == null || v === '' ? null : Number(v); } catch (e) { return null; }
+    };
+    window.deskSetPlacePayout = (leagueId, place, value) => {
+      if (Number(place) === 1) return window.deskSetTitlePayout(leagueId, value);
+      let all = {}; try { all = JSON.parse(localStorage.getItem(DESK_PLACE_KEY) || '{}'); } catch (e) {}
+      const row = all[leagueId] || {};
+      if (value === '' || value == null || !Number.isFinite(Number(value))) delete row[place]; else row[place] = Math.max(0, Number(value));
+      all[leagueId] = row;
+      try { localStorage.setItem(DESK_PLACE_KEY, JSON.stringify(all)); } catch (e) {}
+    };
     window.deskSetTitlePayout = (leagueId, value) => {
       let all = {}; try { all = JSON.parse(localStorage.getItem(DESK_PAYOUT_KEY) || '{}'); } catch (e) {}
       if (value === '' || value == null || !Number.isFinite(Number(value))) delete all[leagueId]; else all[leagueId] = Math.max(0, Number(value));
@@ -24676,16 +24691,19 @@
               value="${net == null ? '' : net}"
               data-league-id="${sbFieldEsc(e.league.league_id)}" data-season="${sbFieldEsc(String(season))}">
           </div>
-          <div class="rb-money-input-wrap" title="What winning this league's championship pays you">
-            <span>Title pays $</span>
-            <input type="number" step="1" min="0" class="rb-payout-input" placeholder="0"
-              value="${pay == null ? '' : pay}" data-league-id="${sbFieldEsc(e.league.league_id)}">
-          </div>
+          ${[1, 2, 3].map(pl => {
+            const v = pl === 1 ? pay : window.deskPlacePayout(e.league.league_id, pl);
+            return `<div class="rb-money-input-wrap" title="What finishing ${['', '1st', '2nd', '3rd'][pl]} in this league pays you">
+            <span>${['', '1st', '2nd', '3rd'][pl]} $</span>
+            <input type="number" step="1" min="0" class="rb-payout-input" placeholder="0" style="width:76px"
+              value="${v == null ? '' : v}" data-league-id="${sbFieldEsc(e.league.league_id)}" data-place="${pl}">
+          </div>`;
+          }).join('')}
         </div>`;
       }).join('');
       listEl.querySelectorAll('.rb-payout-input').forEach(input => {
         input.addEventListener('change', () => {
-          window.deskSetTitlePayout(input.dataset.leagueId, input.value.trim());
+          window.deskSetPlacePayout(input.dataset.leagueId, Number(input.dataset.place) || 1, input.value.trim());
           if (window.renderDeskRecap) window.renderDeskRecap();
         });
       });
