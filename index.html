@@ -14331,6 +14331,64 @@
 
 
 <script>
+// ---- Account settings sync -----------------------------------------------
+// The choices you make (buy-ins and payouts, tanking list, blacklists,
+// tiers, notes and the like) are kept under your Sleeper username on the
+// server, so any browser signed in as you gets the same Desk. On load the
+// server copy is read; if it is newer than this browser's, it is written in
+// and the page reloads once. Every later change is sent back, a moment
+// after it is made.
+(function () {
+  const SYNC_KEYS = ['dynastyToolTradeScope', 'dynastyToolRootingBlacklist', 'dynastyToolRecordBookNet',
+    'deskTitlePayout_v1', 'deskPlacePayout_v1', 'deskBuyin_v1', 'dynastyToolLeagueBlacklist',
+    'dynastyToolSiteMode', 'dynastyToolShowAllLeagues', 'dynastyToolNotebookNotes',
+    'dynastyToolScoreboardTankList', 'deskLeagueTiers_v2', 'deskTierAuto_v1', 'deskProjectionSource',
+    'deskSeasonReviewMode', 'deskSlateDollars_v1', 'dynastyToolIncludeCoManaged', 'dynastyToolSbView'];
+  const SYNC = new Set(SYNC_KEYS), STAMP = 'deskSyncAt_v1';
+  let ready = false, timer = null;
+  const ls = window.localStorage;
+  const rawSet = ls.setItem.bind(ls), rawRemove = ls.removeItem.bind(ls);
+  const user = () => {
+    try { const u = JSON.parse(ls.getItem('dynastyToolSleeperUser') || 'null'); return u && u.username ? String(u.username) : null; } catch (e) { return null; }
+  };
+  const snapshot = () => { const d = {}; SYNC_KEYS.forEach(k => { const v = ls.getItem(k); if (v != null) d[k] = v; }); return d; };
+  function push() {
+    const u = user(); if (!u || !ready) return;
+    fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, data: snapshot() }) })
+      .then(r => r.json()).then(j => { if (j && j.updated_at) rawSet(STAMP, String(Date.parse(j.updated_at))); }).catch(() => {});
+  }
+  const schedule = () => { if (!ready) return; rawSet(STAMP, String(Date.now())); clearTimeout(timer); timer = setTimeout(push, 1500); };
+  ls.setItem = function (k, v) { rawSet(k, v); if (SYNC.has(k)) schedule(); if (k === 'dynastyToolSleeperUser') pull(); };
+  ls.removeItem = function (k) { rawRemove(k); if (SYNC.has(k)) schedule(); };
+  function pull() {
+    const u = user(); if (!u) { ready = true; return; }
+    fetch('/api/settings?u=' + encodeURIComponent(u)).then(r => r.ok ? r.json() : null).then(j => {
+      const local = Number(ls.getItem(STAMP)) || 0;
+      if (j && j.data && typeof j.data === 'object') {
+        const at = Date.parse(j.updated_at) || 0;
+        if (at > local) {
+          let changed = false;
+          SYNC_KEYS.forEach(k => {
+            const v = j.data[k];
+            if (v == null) { if (ls.getItem(k) != null) { rawRemove(k); changed = true; } }
+            else if (ls.getItem(k) !== v) { rawSet(k, v); changed = true; }
+          });
+          rawSet(STAMP, String(at));
+          ready = true;
+          if (changed && !sessionStorage.getItem('deskSyncReloaded')) { sessionStorage.setItem('deskSyncReloaded', '1'); location.reload(); }
+          return;
+        }
+      }
+      ready = true;
+      // Nothing on the server yet, or this browser is newer: send it up.
+      if (!j || !j.data || local > (Date.parse(j.updated_at) || 0)) push();
+    }).catch(() => { ready = true; });
+  }
+  window.deskSyncPush = () => { ready = true; push(); };
+  pull();
+})();
+</script>
+<script>
 
   // ---- Scouting leaves your own settings alone -------------------------
   // While another manager is being scouted, pages still tidy their saved
@@ -24774,7 +24832,8 @@
         </div>`;
       }).join('');
       // Expected winnings per league, from the Playoff Picture's odds.
-      const paintEv = () => sorted.forEach(e => {
+      const paintEv = () => { try { paintEvAll(); } catch (x) {} };
+      const paintEvAll = () => sorted.forEach(e => {
         const lid = e.league.league_id;
         const cell = listEl.querySelector(`.rb-ev[data-ev-league="${CSS.escape(lid)}"]`);
         if (!cell) return;
@@ -24785,7 +24844,7 @@
         const ev = pay(1) * t + pay(2) * f + pay(3) * th;
         cell.innerHTML = `<span>Expected</span> <b>$${Math.round(ev).toLocaleString()}</b>`;
       });
-      paintEv();
+      setTimeout(paintEv, 0);
       // A buy-in fills the three payouts at 8x, 3x and 1x. A payout typed
       // by hand stays; an empty one, or one still at the old buy-in's
       // default, takes the new default.
