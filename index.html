@@ -3384,6 +3384,8 @@
   #rbMoneyList { padding-bottom: 18px; }
   .rb-money-row { padding: 10px 0; display: grid !important; grid-template-columns: minmax(180px, 1fr) repeat(5, max-content); column-gap: 28px; align-items: center; }
   .rb-money-row .rb-money-input-wrap { justify-content: flex-end; }
+  .rb-ev { min-width: 130px; text-align: right; color: var(--faint); font-weight: 700; }
+  .rb-ev b { color: var(--ink); font-size: 15px; margin-left: 4px; }
   .rb-money-row .rb-money-input-wrap span { min-width: 58px; text-align: right; }
   .rb-money-row .rb-money-input, .rb-money-row .rb-payout-input { width: 90px !important; }
   .rb-money-input-wrap { display: flex; align-items: center; gap: 4px; color: var(--faint); font-weight: 700; }
@@ -13911,7 +13913,7 @@
 
     <div class="settings-panel">
       <div class="settings-label">League Money (this season)</div>
-      <div class="settings-sub">No Sleeper league tracks real money, so these are entered by hand. <b>Net</b>: your net for each league this season, shown on the Record page's Net column (blank shows a dash). <b>Title pays</b>: what winning that league's championship pays you, used for the money still in play in the recap.</div>
+      <div class="settings-sub">No Sleeper league tracks real money, so these are entered by hand. Enter a league's <b>buy-in</b> and 1st, 2nd and 3rd fill in at 8&times;, 3&times; and 1&times; of it. Change any of them to override; clear one to go back to the default. <b>Expected</b>: those payouts times your odds of finishing 1st, 2nd or 3rd.</div>
       <div id="rbMoneyList" style="margin-top:12px"></div>
     </div>
   </div>
@@ -23954,8 +23956,19 @@
     const RB_NET_KEY = 'dynastyToolRecordBookNet';
     // What a championship pays, per league, entered in Settings.
     const DESK_PAYOUT_KEY = 'deskTitlePayout_v1';
-    window.deskTitlePayout = (leagueId) => {
+    // A payout typed by hand wins; otherwise the buy-in's 8-3-1 default.
+    const DESK_MULT = { 1: 8, 2: 3, 3: 1 };
+    const deskDefaultPayout = (leagueId, place) => {
+      const b = window.deskBuyin ? window.deskBuyin(leagueId) : null;
+      return b == null ? null : b * DESK_MULT[place];
+    };
+    window.deskDefaultPayout = deskDefaultPayout;
+    const deskRawTitle = (leagueId) => {
       try { const v = JSON.parse(localStorage.getItem(DESK_PAYOUT_KEY) || '{}')[leagueId]; return v == null || v === '' ? null : Number(v); } catch (e) { return null; }
+    };
+    window.deskTitlePayout = (leagueId) => {
+      const v = deskRawTitle(leagueId);
+      return v == null || v === 0 ? (deskDefaultPayout(leagueId, 1) != null ? deskDefaultPayout(leagueId, 1) : v) : v;
     };
     // 2nd and 3rd place, beside the title payout above (which stays the
     // 1st-place number everything already reads).
@@ -23971,7 +23984,9 @@
     };
     window.deskPlacePayout = (leagueId, place) => {
       if (Number(place) === 1) return window.deskTitlePayout(leagueId);
-      try { const v = (JSON.parse(localStorage.getItem(DESK_PLACE_KEY) || '{}')[leagueId] || {})[place]; return v == null || v === '' ? null : Number(v); } catch (e) { return null; }
+      let v = null;
+      try { const x = (JSON.parse(localStorage.getItem(DESK_PLACE_KEY) || '{}')[leagueId] || {})[place]; v = x == null || x === '' ? null : Number(x); } catch (e) {}
+      return v == null || v === 0 ? (deskDefaultPayout(leagueId, place) != null ? deskDefaultPayout(leagueId, place) : v) : v;
     };
     window.deskSetPlacePayout = (leagueId, place, value) => {
       if (Number(place) === 1) return window.deskSetTitlePayout(leagueId, value);
@@ -24700,12 +24715,6 @@
         const pay = window.deskTitlePayout ? window.deskTitlePayout(e.league.league_id) : null;
         return `<div class="settings-row rb-money-row">
           <div class="settings-label" style="font-weight:600">${sbFieldEsc(e.league.name)}</div>
-          <div class="rb-money-input-wrap" title="Your net for this league this season">
-            <span>Net $</span>
-            <input type="number" step="1" class="rb-money-input" placeholder="0"
-              value="${net == null ? '' : net}"
-              data-league-id="${sbFieldEsc(e.league.league_id)}" data-season="${sbFieldEsc(String(season))}">
-          </div>
           <div class="rb-money-input-wrap" title="Your buy-in for this league. Fills 1st, 2nd and 3rd with 8x, 3x and 1x of it">
             <span>Buy-in $</span>
             <input type="number" step="1" min="0" class="rb-buyin-input rb-payout-input" placeholder="0" style="width:76px"
@@ -24719,8 +24728,22 @@
               value="${v == null ? '' : v}" data-league-id="${sbFieldEsc(e.league.league_id)}" data-place="${pl}">
           </div>`;
           }).join('')}
+          <div class="rb-ev" data-ev-league="${sbFieldEsc(e.league.league_id)}" title="1st x title odds + 2nd x odds of losing the final + 3rd x odds of winning third">&mdash;</div>
         </div>`;
       }).join('');
+      // Expected winnings per league, from the Playoff Picture's odds.
+      const paintEv = () => sorted.forEach(e => {
+        const lid = e.league.league_id;
+        const cell = listEl.querySelector(`.rb-ev[data-ev-league="${CSS.escape(lid)}"]`);
+        if (!cell) return;
+        const o = window.ppTeamOdds ? window.ppTeamOdds(e, e.roster.roster_id) : null;
+        const pay = (pl) => Number(window.deskPlacePayout(lid, pl)) || 0;
+        if (!o || o.title == null) { cell.innerHTML = '<span>Expected</span> &mdash;'; return; }
+        const t = o.title || 0, f = Math.max(0, (o.reachFinal || 0) - t), th = o.third || 0;
+        const ev = pay(1) * t + pay(2) * f + pay(3) * th;
+        cell.innerHTML = `<span>Expected</span> <b>$${Math.round(ev).toLocaleString()}</b>`;
+      });
+      paintEv();
       // A buy-in fills the three payouts at 8x, 3x and 1x. A payout typed
       // by hand stays; an empty one, or one still at the old buy-in's
       // default, takes the new default.
@@ -24729,21 +24752,25 @@
         input.addEventListener('input', () => {
           const lid = input.dataset.leagueId, prev = window.deskBuyin(lid), v = input.value.trim();
           window.deskSetBuyin(lid, v);
-          const n = Number(v);
-          if (v !== '' && Number.isFinite(n)) [1, 2, 3].forEach(pl => {
+          [1, 2, 3].forEach(pl => {
+            const raw = pl === 1 ? deskRawTitle(lid) : (() => { try { const x = (JSON.parse(localStorage.getItem(DESK_PLACE_KEY) || '{}')[lid] || {})[pl]; return x == null || x === '' ? null : Number(x); } catch (e) { return null; } })();
+            if (raw != null && prev != null && raw === prev * MULT[pl]) window.deskSetPlacePayout(lid, pl, '');
+            const box = listEl.querySelector(`.rb-payout-input[data-league-id="${CSS.escape(lid)}"][data-place="${pl}"]`);
             const cur = window.deskPlacePayout(lid, pl);
-            if (cur == null || cur === 0 || (prev != null && cur === prev * MULT[pl])) {
-              window.deskSetPlacePayout(lid, pl, String(n * MULT[pl]));
-              const box = listEl.querySelector(`.rb-payout-input[data-league-id="${CSS.escape(lid)}"][data-place="${pl}"]`);
-              if (box) box.value = String(n * MULT[pl]);
-            }
+            if (box) box.value = cur == null ? '' : String(cur);
           });
+          paintEv();
           if (window.renderDeskRecap) window.renderDeskRecap();
         });
       });
       listEl.querySelectorAll('.rb-payout-input:not(.rb-buyin-input)').forEach(input => {
         input.addEventListener('change', () => {
-          window.deskSetPlacePayout(input.dataset.leagueId, Number(input.dataset.place) || 1, input.value.trim());
+          const lid = input.dataset.leagueId, pl = Number(input.dataset.place) || 1, v = input.value.trim();
+          // Back at the 8-3-1 default (or cleared): follow the buy-in again.
+          const d = deskDefaultPayout(lid, pl);
+          window.deskSetPlacePayout(lid, pl, v === '' || (d != null && Number(v) === d) ? '' : v);
+          if (v === '') { const cur = window.deskPlacePayout(lid, pl); input.value = cur == null ? '' : String(cur); }
+          paintEv();
           if (window.renderDeskRecap) window.renderDeskRecap();
         });
       });
