@@ -1605,7 +1605,7 @@ export function createSimEngine(host) {
       // the teams can actually field that week.
       const playoffWeekNumbers = [];
       for (let w = regularWeeks + 1; w <= Math.min(18, regularWeeks + 3); w++) playoffWeekNumbers.push(w);
-      const poLevelById = {}, poRawById = {};
+      const poLevelById = {}, poRawById = {}, poVarById = {};
       const weekProjMaps = {};
       if (window.sleeperGetWeekProjections) {
         // Sequential on purpose. These are league-wide payloads and this
@@ -1703,6 +1703,24 @@ export function createSimEngine(host) {
             if (!pm) return;
             const v = ppHealthyProjection(startable, league, weeksLeftForInjury, pm);
             if (v != null && v > 0) { poLv[w] = v; poVals.push(v); }
+            // That week's lineup spread, by the Desk's own weekly formula:
+            // each starter's projection times his position's factor, added
+            // in quadrature (sbStartersRemainingVarRaw before kickoff).
+            try {
+              const lu = window.__sbOptimalLineup && window.__sbOptimalLineup(startable, league, pm);
+              const dict = window.__sleeperPlayerDict || {};
+              if (lu && lu.ids && lu.ids.length) {
+                let vv = 0;
+                lu.ids.forEach(id => {
+                  const raw = Number(sbProjectionFor(id, pm, league));
+                  const proj = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+                  const pos = (dict[id] && dict[id].position) || '';
+                  const k = SB_SIGMA_K[pos] != null ? SB_SIGMA_K[pos] : SB_SIGMA_K.DEFAULT;
+                  vv += (k * proj) * (k * proj);
+                });
+                (poVarById[r.roster_id] = poVarById[r.roster_id] || {})[w] = vv;
+              }
+            } catch (e) {}
           });
           if (poVals.length) {
             const base = wkCount ? wkSum / wkCount : poVals.reduce((a, b) => a + b, 0) / poVals.length;
@@ -2044,6 +2062,7 @@ export function createSimEngine(host) {
           weekDelta,
           poDelta: poLevelById[r.roster_id] || {},
           poRaw: poRawById[r.roster_id] || {},
+          poVar: poVarById[r.roster_id] || {},
           sd, tau,
           weeksPlayed: n,
           // Off the results when they cover at least as many games as
@@ -2406,6 +2425,7 @@ export function createSimEngine(host) {
       // a favourite win its semifinal and its final together, which stacked
       // title odds onto the top teams.
       const PP_MAX_ROUNDS = 5;
+      const roundVar = [];
       const roundStr = [], roundTau2 = model.map(m => (m.tau || 0) * (m.tau || 0));
       // Priced exactly as the Slate prices a week before kickoff: each team's
       // projected best lineup for that week, the gap between them, against
@@ -2417,14 +2437,19 @@ export function createSimEngine(host) {
         const allRaw = model.every(m => m.poRaw && m.poRaw[wk] > 0);
         roundStr.push(model.map(m => allRaw ? m.poRaw[wk]
           : m.mean + ((m.poDelta && m.poDelta[wk] != null) ? m.poDelta[wk] : 0)));
+        roundVar.push(model.map(m => (allRaw && m.poVar && m.poVar[wk] > 0) ? m.poVar[wk] : null));
       }
       // The Slate's pregame spread is each starter's projection times a
       // position factor (about 1), added in quadrature over both lineups. A
       // lineup of N starters projecting T in all spreads about T / sqrt(N).
       const nStart = Math.max(1, ctx.starterCount || 9);
       const ppPlayoffWin = (rr, ia, ib) => {
-        const str = roundStr[Math.min(rr, PP_MAX_ROUNDS - 1)];
-        const sp = Math.sqrt((str[ia] * str[ia] + str[ib] * str[ib]) / nStart) || SB_SIGMA_FALLBACK;
+        const ri = Math.min(rr, PP_MAX_ROUNDS - 1), str = roundStr[ri], vr = roundVar[ri];
+        // The Desk's weekly spread off both projected lineups where it can be
+        // had; otherwise the same thing estimated from the totals.
+        const sp = (vr[ia] != null && vr[ib] != null)
+          ? Math.max(SB_SIGMA_FLOOR, Math.sqrt(vr[ia] + vr[ib]))
+          : (Math.sqrt((str[ia] * str[ia] + str[ib] * str[ib]) / nStart) || SB_SIGMA_FALLBACK);
         return Math.min(0.99, Math.max(0.01, sbNormalCdf((str[ia] - str[ib]) / sp)));
       };
       // Scratch space for the weekly median, sorted in place each week
@@ -2738,6 +2763,8 @@ export function createSimEngine(host) {
           tau: Object.fromEntries(model.map(m => [m.id, m.tau || 0])),
           spread: SB_SIGMA_FALLBACK,
           starters: nStart,
+          vars: Object.fromEntries(model.map((m, i) => [m.id, roundVar.slice(0, 3).map(rv => rv[i])])),
+          floor: SB_SIGMA_FLOOR,
         },
         ifWinProb, ifLossProb, games, winOdds, nextCombos,
         teamCount, playoffTeams, byeSlots,
