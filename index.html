@@ -23072,6 +23072,7 @@
             : Promise.all(leagues.map(lg => sleeperFetch(`/league/${lg.league_id}/matchups/${week}`)
               // One retry: a single dropped request should not blank a league.
               .catch(() => new Promise(r => setTimeout(r, 1500)).then(() => sleeperFetch(`/league/${lg.league_id}/matchups/${week}`)))
+              .then(d => window.deskApplyPlayoffPairing ? window.deskApplyPlayoffPairing(lg.league_id, week, d, { league: lg }) : d)
               .catch(() => null))),
           light
             ? Promise.resolve(leagues.map(lg => reuse(lg, e => e.users, [])))
@@ -23269,6 +23270,10 @@
           txCache: window.__sleeperTransactionsCache || {},
           prevSeasonCache: window.__sleeperPrevSeasonCache || {},
           draftCache: window.__sleeperDraftCache || {},
+          // Finished weeks' matchups: they never change, and refetching
+          // every one of them for every league was most of a visit's
+          // requests (fourteen weeks times eighteen leagues).
+          weekMatchupsCache: window.__sleeperWeekMatchupsCache || {},
         });
         playerDb().then(db => {
           const tx = db.transaction(SNAPSHOT_STORE, 'readwrite');
@@ -23291,6 +23296,16 @@
       const snap = await sbReadSnapshot();
       if (!snap || snap.v !== SNAPSHOT_VERSION || snap.userId !== saved.userId) return false;
       if (!(Date.now() - snap.at < SNAPSHOT_MAX_AGE_MS)) return false;
+      // Finished weeks are good whatever happens next -- restored even when
+      // a real sync has already beaten the snapshot.
+      {
+        const live = Number(window.__sleeperLiveWeek) || Number(snap.week) || 0;
+        const into = window.__sleeperWeekMatchupsCache = window.__sleeperWeekMatchupsCache || {};
+        Object.entries(snap.weekMatchupsCache || {}).forEach(([k, v]) => {
+          const wk = Number(k.split('_').pop());
+          if (!into[k] && Array.isArray(v) && (!live || wk < live)) into[k] = v;
+        });
+      }
       // A real sync that already finished wins; the saved copy is only ever
       // a stand-in for the first one.
       if (lastSyncedAt) return false;
@@ -23909,7 +23924,16 @@
       const byWeek = await Promise.all(weeks.map((w, i) => {
         // Index i holds week i+1.
         if (prev && w !== liveWeek && Array.isArray(prev[i])) return prev[i];
-        return sleeperFetch(`/league/${leagueId}/matchups/${w}`).catch(() => (prev && prev[i]) || []);
+        // A finished week is the same data the simulation already holds
+        // (and the copy saved from last visit): no request at all.
+        const wk = window.__sleeperWeekMatchupsCache && window.__sleeperWeekMatchupsCache[`${leagueId}_${w}`];
+        if (w < liveWeek && Array.isArray(wk)) return wk;
+        // Nobody has played a week after this one: nothing to learn yet.
+        if (w > liveWeek) return (prev && prev[i]) || [];
+        return sleeperFetch(`/league/${leagueId}/matchups/${w}`).then(d => {
+          if (w < liveWeek && Array.isArray(d) && window.__sleeperWeekMatchupsCache) window.__sleeperWeekMatchupsCache[`${leagueId}_${w}`] = d;
+          return d;
+        }).catch(() => (prev && prev[i]) || []);
       }));
       window.__sleeperSeasonMatchupsCache[leagueId] = { byWeek, at: Date.now() };
       return byWeek;
@@ -25587,7 +25611,7 @@
       listEl.innerHTML = '<div class="exp-loading">Loading matchups...</div>';
 
       let matchups;
-      try { matchups = await window.sleeperFetch(`/league/${entry.league.league_id}/matchups/${week}`); }
+      try { matchups = await window.deskApplyPlayoffPairing(entry.league.league_id, week, await window.sleeperFetch(`/league/${entry.league.league_id}/matchups/${week}`)); }
       catch (err) { matchups = []; }
       if (!matchups || !matchups.length) {
         listEl.innerHTML = '<div class="exp-loading">No matchups found for this week.</div>';
@@ -26749,11 +26773,84 @@
   // made the playoff model treat a played week as unplayed for the rest of
   // the session, which is one way two people on the same link saw
   // different odds.
+  // Playoff weeks: who actually plays whom. Sleeper's matchups endpoint
+  // keeps handing out regular-season style pairings for every team in
+  // the playoff weeks -- byes, eliminated teams and all -- so a playoff
+  // week read straight off it looks like week 15 of the regular season.
+  // The bracket is the truth: a team is paired only when it is in a
+  // winners-bracket game that round. Until Sleeper draws round one, the
+  // final standings (wins, then points for) seed the usual bracket.
+  // Returns roster_id -> pair key (null = not playing), or null when the
+  // week is not a playoff week or nothing can be said.
+  async function deskPlayoffPairing(leagueId, week, ctx) {
+    const entry = (window.sleeperLeagueData && window.sleeperLeagueData[leagueId]) || ctx;
+    const league = (ctx && ctx.league) || (entry && entry.league);
+    if (!league) return null;
+    const S = league.settings || {};
+    const start = Number(S.playoff_week_start) || 15;
+    if (Number(week) < start) return null;
+    const offs = Number(week) - start;
+    const type = Number(S.playoff_round_type) || 0;
+    const rosterCount = (entry && entry.allRosters && entry.allRosters.length) || Number(league.total_rosters) || 12;
+    const nTeams = Math.min(rosterCount, Number(S.playoff_teams) || 6);
+    const rounds = Math.max(1, Math.ceil(Math.log2(nTeams)));
+    const round = type === 2 ? Math.floor(offs / 2) + 1 : type === 1 ? Math.min(offs + 1, rounds) : offs + 1;
+    if (round > rounds) return {};
+    window.__deskBracketCache = window.__deskBracketCache || {};
+    // Kept ten minutes: the bracket fills in as rounds finish.
+    const hit = window.__deskBracketCache[leagueId];
+    let br = hit && Date.now() - hit.at < 600000 ? hit.p : null;
+    if (!br) {
+      br = window.sleeperFetch(`/league/${leagueId}/winners_bracket`).catch(() => null);
+      window.__deskBracketCache[leagueId] = { at: Date.now(), p: br };
+    }
+    br = await br;
+    const out = {};
+    const games = Array.isArray(br) ? br.filter(m => m && m.r === round && !(m.p > 1)) : [];
+    if (games.length && games.every(m => typeof m.t1 === 'number' && typeof m.t2 === 'number')) {
+      games.forEach(m => { out[m.t1] = 'po' + m.m; out[m.t2] = 'po' + m.m; });
+      return out;
+    }
+    if (round !== 1) return null;
+    // Round one not drawn yet: seed it off the regular season.
+    const rec = {};
+    for (let i = 1; i <= rosterCount; i++) rec[i] = { w: 0, pf: 0 };
+    const pts = (m) => (typeof ppMatchupPoints === 'function' ? ppMatchupPoints(league, m) : Number(m.points) || 0);
+    for (let w = 1; w < start; w++) {
+      const ms = await sleeperGetWeekMatchups(leagueId, w).catch(() => []);
+      const byM = {};
+      (ms || []).forEach(m => {
+        const p = pts(m);
+        if (rec[m.roster_id]) rec[m.roster_id].pf += p;
+        if (m.matchup_id != null) (byM[m.matchup_id] = byM[m.matchup_id] || []).push({ id: m.roster_id, p });
+      });
+      Object.values(byM).forEach(pr => {
+        if (pr.length !== 2 || !rec[pr[0].id] || !rec[pr[1].id]) return;
+        if (pr[0].p > pr[1].p) rec[pr[0].id].w++; else if (pr[1].p > pr[0].p) rec[pr[1].id].w++;
+        else { rec[pr[0].id].w += 0.5; rec[pr[1].id].w += 0.5; }
+      });
+    }
+    const order = Object.keys(rec).map(Number).sort((a, b) => rec[b].w - rec[a].w || rec[b].pf - rec[a].pf);
+    const byes = Math.max(0, Math.pow(2, rounds) - nTeams);
+    const rest = order.slice(byes, nTeams);
+    for (let i = 0; i < rest.length / 2; i++) { out[rest[i]] = 'po' + i; out[rest[rest.length - 1 - i]] = 'po' + i; }
+    return out;
+  }
+  window.deskPlayoffPairing = deskPlayoffPairing;
+  async function deskApplyPlayoffPairing(leagueId, week, data, ctx) {
+    if (!Array.isArray(data)) return data;
+    const pair = await deskPlayoffPairing(leagueId, week, ctx).catch(() => null);
+    if (!pair) return data;
+    return data.map(m => Object.assign({}, m, { matchup_id: pair[m.roster_id] != null ? pair[m.roster_id] : null }));
+  }
+  window.deskApplyPlayoffPairing = deskApplyPlayoffPairing;
+
   async function sleeperGetWeekMatchups(leagueId, week) {
     const cacheKey = `${leagueId}_${week}`;
     if (window.__sleeperWeekMatchupsCache[cacheKey]) return window.__sleeperWeekMatchupsCache[cacheKey];
     let data = [], ok = false;
     try { data = await window.sleeperFetch(`/league/${leagueId}/matchups/${week}`); ok = Array.isArray(data); } catch (err) {}
+    if (ok) data = await deskApplyPlayoffPairing(leagueId, week, data);
     const live = Number(window.__sleeperLiveWeek) || 0;
     if (ok && (!live || Number(week) < live)) window.__sleeperWeekMatchupsCache[cacheKey] = data;
     return ok ? data : [];
@@ -26871,7 +26968,7 @@
 
     const byLeagueList = await Promise.all(entries.map(async (entry) => {
       try {
-        const matchups = await window.sleeperFetch(`/league/${entry.league.league_id}/matchups/${w}`);
+        const matchups = await window.deskApplyPlayoffPairing(entry.league.league_id, w, await window.sleeperFetch(`/league/${entry.league.league_id}/matchups/${w}`));
         const myMatchup = matchups.find(m => m.roster_id === entry.roster.roster_id) || null;
         const oppMatchup = myMatchup
           ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== entry.roster.roster_id)
@@ -31862,8 +31959,16 @@
   function deskResyncEverything() {
     try {
       window.__sleeperSeasonMatchupsCache = {};
-      window.__sleeperWeekMatchupsCache = {};
+      // Only the week just played (and anything after it). Earlier weeks
+      // are final and stay; wiping them made each of these resyncs refetch
+      // every week of every league -- hundreds of requests, several times
+      // over, right after the last game.
+      {
+        const live = Number(window.__sleeperLiveWeek) || 0, wm = window.__sleeperWeekMatchupsCache || {};
+        Object.keys(wm).forEach(k => { if (!live || Number(k.split('_').pop()) >= live - 1) delete wm[k]; });
+      }
       window.__sleeperBracketCache = {};
+      window.__deskBracketCache = {};
       window.__rgWeekRowsCache = {};
       window.__sleeperStatsFetchedAt = {};
       window.__sbExposureIndex = { at: 0, map: null, key: null };
@@ -33913,10 +34018,45 @@
   // title + 2nd x losing the final + 3rd x third place, from the payouts in
   // Settings) if you win, minus the same if you lose. Off the same
   // simulated seasons as the odds, split by this week's results.
+  // A playoff game: win and you are still in it, lose and you are out
+  // (or down to the third-place game, or second place in the final). The
+  // regular-season pricing below reads next week's simulated games, and in
+  // the playoffs there are none -- which is why every play priced at $0.
+  function deskPlayoffMoneyStake(e, cur) {
+    if (!e || !e.roster || !e.myMatchup || !e.oppMatchup || !window.deskPlacePayout) return null;
+    const lid = e.league.league_id, S = e.league.settings || {};
+    const start = Number(S.playoff_week_start) || 15;
+    const p1 = Number(window.deskPlacePayout(lid, 1)) || 0, p2 = Number(window.deskPlacePayout(lid, 2)) || 0, p3 = Number(window.deskPlacePayout(lid, 3)) || 0;
+    if (!(p1 + p2 + p3)) return null;
+    const nTeams = Math.min((e.allRosters || []).length || 12, Number(S.playoff_teams) || 6);
+    const rounds = Math.max(1, Math.ceil(Math.log2(nTeams)));
+    const type = Number(S.playoff_round_type) || 0, offs = Number(e.week) - start;
+    const round = type === 2 ? Math.floor(offs / 2) + 1 : type === 1 ? Math.min(offs + 1, rounds) : offs + 1;
+    const left = rounds - round; // rounds after this one
+    if (left < 0) return null;
+    if (left === 0) return { win: p1, loss: p2, stake: p1 - p2 };
+    // Later rounds as coin flips weighted by the model where it has a view.
+    const me = e.roster.roster_id;
+    const T = cur && cur.titleProb ? cur.titleProb[me] : null, F = cur && cur.finalProb ? cur.finalProb[me] : null;
+    const q = T != null && F > 0 ? Math.min(0.9, Math.max(0.1, T / F)) : 0.5; // win the final, once there
+    const evFinal = p1 * q + p2 * (1 - q);
+    const thirdGame = !!(cur && cur.thirdProb && Object.values(cur.thirdProb).some(x => x > 0));
+    if (left === 1) {
+      const loss = thirdGame ? p3 * 0.5 : 0;
+      return { win: evFinal, loss, stake: evFinal - loss };
+    }
+    // Two or more rounds to go: the semi is about a coin flip, and losing
+    // now is out.
+    const evSemi = 0.5 * evFinal + 0.5 * (thirdGame ? p3 * 0.5 : 0);
+    const win = evSemi * Math.pow(0.5, left - 2);
+    return { win, loss: 0, stake: win };
+  }
   function deskMoneyStake(leagueId) {
     try {
       const e = (window.sleeperLeagueData || {})[leagueId] || Object.values(window.sleeperLeagueData || {}).find(x => x && x.league && x.league.league_id === leagueId);
       const m = (window.__ppPickModel || {})[leagueId], cur = m && m.current;
+      const pws = e && e.league && e.league.settings ? Number(e.league.settings.playoff_week_start) || 15 : 15;
+      if (e && Number(e.week) >= pws) return deskPlayoffMoneyStake(e, cur);
       if (!e || !e.roster || !cur || !cur.nextCombos || !cur.nextCombos.length || !cur.games || !cur.games[0]) return null;
       if (!window.deskPlacePayout) return null;
       const me = e.roster.roster_id, games = cur.games[0].games;
@@ -36678,7 +36818,7 @@
     let matchups = window.__sleeperMatchupCache[cacheKey];
     if (!matchups) {
       try {
-        matchups = await window.sleeperFetch(`/league/${leagueId}/matchups/${week}`);
+        matchups = await window.deskApplyPlayoffPairing(leagueId, week, await window.sleeperFetch(`/league/${leagueId}/matchups/${week}`));
       } catch (err) {
         matchups = [];
       }
