@@ -2705,6 +2705,15 @@ export function createSimEngine(host) {
       return {
         slotProb, playoffProb, byeProb, avgSeed, seedProb, projWins,
         finalProb, titleProb, thirdProb, bracketSize, winDist,
+        // What the bracket was priced from, for the "how this is worked out"
+        // panel: each team's projected level in each playoff week, and how
+        // unsure that level is.
+        bracketMath: {
+          weeks: roundStr.map((_, rr) => (ctx.regularWeeks || 0) + 1 + rr).slice(0, 3),
+          str: Object.fromEntries(model.map((m, i) => [m.id, roundStr.slice(0, 3).map(rs => rs[i])])),
+          tau: Object.fromEntries(model.map(m => [m.id, m.tau || 0])),
+          spread: SB_SIGMA_FALLBACK,
+        },
         ifWinProb, ifLossProb, games, winOdds, nextCombos,
         teamCount, playoffTeams, byeSlots,
         regularWeeks: ctx.regularWeeks, regularGames: ctx.regularGames,
