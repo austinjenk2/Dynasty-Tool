@@ -2479,9 +2479,19 @@ export function createSimEngine(host) {
               for (let j = 0; j < lp.length; j++) {
                 const sg = ctx.livePairSigma[j], ia = lp[j][0], ib = lp[j][1];
                 if (!sg || ctx.liveMean[ia] == null || ctx.liveMean[ib] == null) continue;
-                const half = sg * ppRandNormal() / 2;
-                drawn[ia] = ctx.liveMean[ia] + half;
-                drawn[ib] = ctx.liveMean[ib] - half;
+                // Each side keeps its own spread (it is his own points that
+                // decide a points race), scaled together so the margin has
+                // exactly the Slate's spread.
+                const sa = ctx.liveSd[ia] || 0, sb = ctx.liveSd[ib] || 0, tot = Math.sqrt(sa * sa + sb * sb);
+                if (tot > 0) {
+                  const c = sg / tot;
+                  drawn[ia] = Math.max(0, ctx.liveMean[ia] + c * sa * ppRandNormal());
+                  drawn[ib] = Math.max(0, ctx.liveMean[ib] + c * sb * ppRandNormal());
+                } else {
+                  const half = sg * ppRandNormal() / 2;
+                  drawn[ia] = ctx.liveMean[ia] + half;
+                  drawn[ib] = ctx.liveMean[ib] - half;
+                }
               }
             }
           }
