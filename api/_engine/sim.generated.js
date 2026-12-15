@@ -1605,7 +1605,7 @@ export function createSimEngine(host) {
       // the teams can actually field that week.
       const playoffWeekNumbers = [];
       for (let w = regularWeeks + 1; w <= Math.min(18, regularWeeks + 3); w++) playoffWeekNumbers.push(w);
-      const poLevelById = {};
+      const poLevelById = {}, poRawById = {};
       const weekProjMaps = {};
       if (window.sleeperGetWeekProjections) {
         // Sequential on purpose. These are league-wide payloads and this
@@ -1708,6 +1708,7 @@ export function createSimEngine(host) {
             const base = wkCount ? wkSum / wkCount : poVals.reduce((a, b) => a + b, 0) / poVals.length;
             const d = {}; Object.keys(poLv).forEach(w => { d[w] = poLv[w] - base; });
             poLevelById[r.roster_id] = d;
+            poRawById[r.roster_id] = poLv;
           }
           if (opt != null && opt > 0) { strengthById[r.roster_id] = opt; optSum += opt; optCount++; }
           // Depth, measured on the same pass. Deliberately NOT put through
@@ -2042,6 +2043,7 @@ export function createSimEngine(host) {
           mean: projectedMean,
           weekDelta,
           poDelta: poLevelById[r.roster_id] || {},
+          poRaw: poRawById[r.roster_id] || {},
           sd, tau,
           weeksPlayed: n,
           // Off the results when they cover at least as many games as
@@ -2136,6 +2138,7 @@ export function createSimEngine(host) {
         }).filter(w => w.pairs.length),
         seed: 'season|' + leagueId + '|' + league.season + '|' + (entry.week || 0),
         liveWeek, liveMean: null, liveSd: null,
+        starterCount: ((league.roster_positions || []).filter(x => !/^(BN|IR|TAXI|TX)$/.test(x)).length) || 9,
       };
       // The week being played, once it has started: each team's score is
       // drawn around its live projected finish -- points already scored plus
@@ -2404,14 +2407,25 @@ export function createSimEngine(host) {
       // title odds onto the top teams.
       const PP_MAX_ROUNDS = 5;
       const roundStr = [], roundTau2 = model.map(m => (m.tau || 0) * (m.tau || 0));
+      // Priced exactly as the Slate prices a week before kickoff: each team's
+      // projected best lineup for that week, the gap between them, against
+      // the pregame spread. Where a week's projections are missing for any
+      // team, that week falls back to the season level for everyone so the
+      // two sides are on the same footing.
       for (let rr = 0; rr < PP_MAX_ROUNDS; rr++) {
         const wk = (ctx.regularWeeks || 0) + 1 + rr;
-        roundStr.push(model.map(m => m.mean + ((m.poDelta && m.poDelta[wk] != null) ? m.poDelta[wk] : 0)));
+        const allRaw = model.every(m => m.poRaw && m.poRaw[wk] > 0);
+        roundStr.push(model.map(m => allRaw ? m.poRaw[wk]
+          : m.mean + ((m.poDelta && m.poDelta[wk] != null) ? m.poDelta[wk] : 0)));
       }
+      // The Slate's pregame spread is each starter's projection times a
+      // position factor (about 1), added in quadrature over both lineups. A
+      // lineup of N starters projecting T in all spreads about T / sqrt(N).
+      const nStart = Math.max(1, ctx.starterCount || 9);
       const ppPlayoffWin = (rr, ia, ib) => {
         const str = roundStr[Math.min(rr, PP_MAX_ROUNDS - 1)];
-        const spread = Math.sqrt(SB_SIGMA_FALLBACK * SB_SIGMA_FALLBACK + roundTau2[ia] + roundTau2[ib]);
-        return Math.min(0.99, Math.max(0.01, sbNormalCdf((str[ia] - str[ib]) / spread)));
+        const sp = Math.sqrt((str[ia] * str[ia] + str[ib] * str[ib]) / nStart) || SB_SIGMA_FALLBACK;
+        return Math.min(0.99, Math.max(0.01, sbNormalCdf((str[ia] - str[ib]) / sp)));
       };
       // Scratch space for the weekly median, sorted in place each week
       // rather than allocated 1,500 times.
@@ -2713,6 +2727,7 @@ export function createSimEngine(host) {
           str: Object.fromEntries(model.map((m, i) => [m.id, roundStr.slice(0, 3).map(rs => rs[i])])),
           tau: Object.fromEntries(model.map(m => [m.id, m.tau || 0])),
           spread: SB_SIGMA_FALLBACK,
+          starters: nStart,
         },
         ifWinProb, ifLossProb, games, winOdds, nextCombos,
         teamCount, playoffTeams, byeSlots,
