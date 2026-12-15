@@ -2385,6 +2385,7 @@ export function createSimEngine(host) {
       const bracketSize = (function (n) { let b = 1; while (b < n) b *= 2; return b; })(Math.max(1, playoffTeams));
       const bracketOrder = ppBracketOrder(bracketSize);
       const finalCounts = {}, titleCounts = {}, thirdCounts = {};
+      const byeFinal = new Array(n).fill(0), byeTitle = new Array(n).fill(0), byeThird = new Array(n).fill(0);
       model.forEach(m => { finalCounts[m.id] = 0; titleCounts[m.id] = 0; thirdCounts[m.id] = 0; });
       const alive = new Array(bracketSize).fill(-1);
       const nextAlive = new Array(bracketSize).fill(-1);
@@ -2587,8 +2588,8 @@ export function createSimEngine(host) {
           // The last two still standing are the championship game, whoever
           // wins it.
           if (n1 === 2) {
-            if (alive[0] >= 0) { finalCounts[model[alive[0]].id]++; if (runCombo) runCombo.final[alive[0]]++; }
-            if (alive[1] >= 0) { finalCounts[model[alive[1]].id]++; if (runCombo) runCombo.final[alive[1]]++; }
+            if (alive[0] >= 0) { finalCounts[model[alive[0]].id]++; if (runCombo) runCombo.final[alive[0]]++; if (byeIdx[alive[0]]) byeFinal[alive[0]]++; }
+            if (alive[1] >= 0) { finalCounts[model[alive[1]].id]++; if (runCombo) runCombo.final[alive[1]]++; if (byeIdx[alive[1]]) byeFinal[alive[1]]++; }
           }
           let m1 = 0;
           // The semifinal's two losers meet for third place.
@@ -2638,12 +2639,13 @@ export function createSimEngine(host) {
             const w3 = ppRandom() < p3 ? ta : tb;
             thirdCounts[model[w3].id]++;
             if (runCombo) runCombo.third[w3]++;
+            if (byeIdx[w3]) byeThird[w3]++;
           }
           for (let k = 0; k < m1; k++) alive[k] = nextAlive[k];
           n1 = m1;
           round++;
         }
-        if (alive[0] >= 0) { titleCounts[model[alive[0]].id]++; if (runCombo) runCombo.title[alive[0]]++; }
+        if (alive[0] >= 0) { titleCounts[model[alive[0]].id]++; if (runCombo) runCombo.title[alive[0]]++; if (byeIdx[alive[0]]) byeTitle[alive[0]]++; }
   
         for (let i = 0; i < n; i++) {
           const b = Math.max(0, Math.min(ctx.regularWeeks, Math.round(h2h[i])));
@@ -2754,6 +2756,9 @@ export function createSimEngine(host) {
       return {
         slotProb, playoffProb, byeProb, avgSeed, seedProb, projWins,
         finalProb, titleProb, thirdProb, bracketSize, winDist,
+        // Finishes among the seasons with a bye, for what a bye is worth.
+        byeFinish: Object.fromEntries(model.map((m, i) => [m.id, { n: byeCounts[m.id], title: byeTitle[i], final: byeFinal[i], third: byeThird[i] }])),
+        runs: PP_SIM_RUNS,
         // What the bracket was priced from, for the "how this is worked out"
         // panel: each team's projected level in each playoff week, and how
         // unsure that level is.

@@ -29569,6 +29569,7 @@
     const bracketSize = (function (n) { let b = 1; while (b < n) b *= 2; return b; })(Math.max(1, playoffTeams));
     const bracketOrder = ppBracketOrder(bracketSize);
     const finalCounts = {}, titleCounts = {}, thirdCounts = {};
+    const byeFinal = new Array(n).fill(0), byeTitle = new Array(n).fill(0), byeThird = new Array(n).fill(0);
     model.forEach(m => { finalCounts[m.id] = 0; titleCounts[m.id] = 0; thirdCounts[m.id] = 0; });
     const alive = new Array(bracketSize).fill(-1);
     const nextAlive = new Array(bracketSize).fill(-1);
@@ -29771,8 +29772,8 @@
         // The last two still standing are the championship game, whoever
         // wins it.
         if (n1 === 2) {
-          if (alive[0] >= 0) { finalCounts[model[alive[0]].id]++; if (runCombo) runCombo.final[alive[0]]++; }
-          if (alive[1] >= 0) { finalCounts[model[alive[1]].id]++; if (runCombo) runCombo.final[alive[1]]++; }
+          if (alive[0] >= 0) { finalCounts[model[alive[0]].id]++; if (runCombo) runCombo.final[alive[0]]++; if (byeIdx[alive[0]]) byeFinal[alive[0]]++; }
+          if (alive[1] >= 0) { finalCounts[model[alive[1]].id]++; if (runCombo) runCombo.final[alive[1]]++; if (byeIdx[alive[1]]) byeFinal[alive[1]]++; }
         }
         let m1 = 0;
         // The semifinal's two losers meet for third place.
@@ -29822,12 +29823,13 @@
           const w3 = ppRandom() < p3 ? ta : tb;
           thirdCounts[model[w3].id]++;
           if (runCombo) runCombo.third[w3]++;
+          if (byeIdx[w3]) byeThird[w3]++;
         }
         for (let k = 0; k < m1; k++) alive[k] = nextAlive[k];
         n1 = m1;
         round++;
       }
-      if (alive[0] >= 0) { titleCounts[model[alive[0]].id]++; if (runCombo) runCombo.title[alive[0]]++; }
+      if (alive[0] >= 0) { titleCounts[model[alive[0]].id]++; if (runCombo) runCombo.title[alive[0]]++; if (byeIdx[alive[0]]) byeTitle[alive[0]]++; }
 
       for (let i = 0; i < n; i++) {
         const b = Math.max(0, Math.min(ctx.regularWeeks, Math.round(h2h[i])));
@@ -29938,6 +29940,9 @@
     return {
       slotProb, playoffProb, byeProb, avgSeed, seedProb, projWins,
       finalProb, titleProb, thirdProb, bracketSize, winDist,
+      // Finishes among the seasons with a bye, for what a bye is worth.
+      byeFinish: Object.fromEntries(model.map((m, i) => [m.id, { n: byeCounts[m.id], title: byeTitle[i], final: byeFinal[i], third: byeThird[i] }])),
+      runs: PP_SIM_RUNS,
       // What the bracket was priced from, for the "how this is worked out"
       // panel: each team's projected level in each playoff week, and how
       // unsure that level is.
@@ -33934,6 +33939,81 @@
     } catch (x) { return null; }
   }
   window.deskMoneyStake = deskMoneyStake;
+  // Expected winnings with one of this week's games going one way.
+  function deskEvGameSide(leagueId, j, side) {
+    const e = (window.sleeperLeagueData || {})[leagueId];
+    const cur = ((window.__ppPickModel || {})[leagueId] || {}).current;
+    if (!e || !e.roster || !cur || !cur.nextCombos || !window.deskPlacePayout) return null;
+    const me = e.roster.roster_id;
+    const p1 = Number(window.deskPlacePayout(leagueId, 1)) || 0, p2 = Number(window.deskPlacePayout(leagueId, 2)) || 0, p3 = Number(window.deskPlacePayout(leagueId, 3)) || 0;
+    let n = 0, h = 0;
+    cur.nextCombos.forEach(c => {
+      if (c.sides[j] !== side || !c.title) return;
+      const t = c.title[me] || 0, f = c.final[me] || 0, th = c.third[me] || 0;
+      n += c.n; h += c.n * (p1 * t + p2 * Math.max(0, f - t) + p3 * th);
+    });
+    return n ? h / n : null;
+  }
+  // What a bye is worth to you in this league, in expected winnings.
+  function deskByeValue(leagueId) {
+    const e = (window.sleeperLeagueData || {})[leagueId];
+    const cur = ((window.__ppPickModel || {})[leagueId] || {}).current;
+    if (!e || !e.roster || !cur || !cur.byeFinish || !window.deskPlacePayout) return null;
+    const me = e.roster.roster_id, b = cur.byeFinish[me], N = cur.runs || 10000;
+    if (!b || !b.n || b.n >= N) return null;
+    const p1 = Number(window.deskPlacePayout(leagueId, 1)) || 0, p2 = Number(window.deskPlacePayout(leagueId, 2)) || 0, p3 = Number(window.deskPlacePayout(leagueId, 3)) || 0;
+    const ev = (t, f, th) => p1 * t + p2 * Math.max(0, f - t) + p3 * th;
+    const withBye = ev(b.title / b.n, b.final / b.n, b.third / b.n);
+    const T = (cur.titleProb[me] || 0) * N, F = (cur.finalProb[me] || 0) * N, Th = ((cur.thirdProb || {})[me] || 0) * N;
+    const noBye = ev((T - b.title) / (N - b.n), (F - b.final) / (N - b.n), (Th - b.third) / (N - b.n));
+    return withBye - noBye;
+  }
+  // A play in dollars of expected winnings, across every league it
+  // touches: your own games, other games that decide your spot, and the
+  // points race for a bye.
+  function deskPlayDollars(players) {
+    const espn = window.__gcEspnGameData, week = window.__gcWeek;
+    let total = 0;
+    const parts = [];
+    (players || []).forEach(pl => {
+      if (!pl || !pl.id || !pl.stats) return;
+      (sbExposureIndex(espn, week).get(pl.id) || []).forEach(row => {
+        const e = row.entry, lid = e.league.league_id, sc = e.league.scoring_settings || {};
+        let pst = pl.stats;
+        if (sc.bonus_rec_te && pst && pst.rec && pst.bonus_rec_te == null) {
+          const pos = ((window.__sleeperPlayerDict || {})[pl.id] || {}).position;
+          if (pos === 'TE') pst = Object.assign({}, pst, { bonus_rec_te: pst.rec });
+        }
+        const pts = sbCustomScoreFor(pst, sc) || 0;
+        if (!pts) return;
+        let d = 0;
+        if (row.rival) {
+          const bv = deskByeValue(lid), sw = sbSwingFor(row.state, pts, false) / 100;
+          const own = deskPairState(e.league, e.myMatchup, e.oppMatchup, espn, week);
+          const pw = own && own.sigma > 0 ? sbNormalCdf(own.margin / own.sigma) : 1;
+          if (bv != null) d = sw * pw * bv;
+        } else if (row.other && row.game) {
+          const a = deskEvGameSide(lid, row.game.j, row.game.rootSide), b = deskEvGameSide(lid, row.game.j, 1 - row.game.rootSide);
+          if (a != null && b != null) d = sbSwingFor(row.state, pts, row.onMySide) / 100 * (a - b);
+        } else if (!row.other) {
+          const ms = deskMoneyStake(lid);
+          if (ms) d = sbSwingFor(row.state, pts, row.onMySide) / 100 * ms.stake;
+          // Your own player's points also move a points race for a bye.
+          const sk = row.onMySide && deskStakesOn() ? deskStakesFor(e, espn, week) : null;
+          if (sk && sk.rival) {
+            const bv = deskByeValue(lid);
+            const pw = row.state && row.state.sigma > 0 ? sbNormalCdf(row.state.margin / row.state.sigma) : 1;
+            if (bv != null) d += sbSwingFor(sk.rival.state, pts, true) / 100 * pw * bv;
+          }
+        }
+        if (d) { total += d; parts.push({ name: e.league.name, d }); }
+      });
+    });
+    return { total, parts };
+  }
+  window.deskPlayDollars = deskPlayDollars;
+  const deskDollarText = (d) => (d >= 0 ? '+' : '\u2212') + '$' + (Math.abs(d) >= 10 ? Math.round(Math.abs(d)) : Math.abs(d).toFixed(2));
+  window.deskDollarText = deskDollarText;
   window.deskDollarsOn = () => { try { return localStorage.getItem('deskSlateDollars_v1') === '1'; } catch (x) { return false; } };
   function deskPairState(league, mA, mB, espnGameData, week) {
     try {
@@ -33973,7 +34053,7 @@
       const root = d > 0 ? g.a : g.b, vs = d > 0 ? g.b : g.a;
       const mR = mOf(root), mV = mOf(vs);
       if (!mR || !mV) return;
-      out.others.push({ root: mR, vs: mV, stake: Math.abs(d), state: deskPairState(entry.league, mR, mV, espnGameData, week) });
+      out.others.push({ root: mR, vs: mV, stake: Math.abs(d), j, rootSide: d > 0 ? 0 : 1, state: deskPairState(entry.league, mR, mV, espnGameData, week) });
     });
     // The points race: if you win, staying ahead of this team on points for
     // is what the result is worth. Priced as the chance you win, times what
@@ -34094,10 +34174,10 @@
       // Other teams' games, and the points race. Marked `other`, so a play
       // in one of them never moves the win % on your own matchup's card.
       sk.others.forEach(o => {
-        gcSideIds(o.root, entry.league).forEach(pid => add(pid, { entry, onMySide: true, state: o.state, stake: o.stake, other: true }));
-        gcSideIds(o.vs, entry.league).forEach(pid => add(pid, { entry, onMySide: false, state: o.state, stake: o.stake, other: true }));
+        gcSideIds(o.root, entry.league).forEach(pid => add(pid, { entry, onMySide: true, state: o.state, stake: o.stake, other: true, game: o }));
+        gcSideIds(o.vs, entry.league).forEach(pid => add(pid, { entry, onMySide: false, state: o.state, stake: o.stake, other: true, game: o }));
       });
-      if (sk.rival) gcSideIds(sk.rival.m, entry.league).forEach(pid => add(pid, { entry, onMySide: false, state: sk.rival.state, stake: sk.rival.stake, other: true }));
+      if (sk.rival) gcSideIds(sk.rival.m, entry.league).forEach(pid => add(pid, { entry, onMySide: false, state: sk.rival.state, stake: sk.rival.stake, other: true, rival: sk.rival }));
     });
     cache.at = Date.now();
     cache.key = key;
@@ -35040,6 +35120,18 @@
       // produced rather than re-pricing it against a margin that has since
       // absorbed it. Still written on every pass because a play first seen
       // before your leagues loaded prices at nothing and is not kept.
+      if (window.deskDollarsOn && window.deskDollarsOn()) {
+        const key = gcPlayKey(row.game, row.play);
+        const cache = window.__gcPlayDollars || (window.__gcPlayDollars = {});
+        let dd = cache[key];
+        if (!dd) { try { dd = deskPlayDollars(row.players); } catch (e) { dd = { total: 0, parts: [] }; } if (dd.parts.length) cache[key] = dd; }
+        net.textContent = Math.abs(dd.total) < 0.01 ? '$0' : deskDollarText(dd.total);
+        net.className = 'gc-feed-net ' + (Math.abs(dd.total) < 0.5 ? 'is-flat' : (dd.total > 0 ? 'is-pos' : 'is-neg'));
+        net.title = dd.parts.map(x => x.name + ': ' + deskDollarText(x.d)).join('\n') || 'No money riding on this play';
+        item.classList.toggle('is-mine', dd.total >= 0);
+        item.classList.toggle('is-against', dd.total < 0);
+        return;
+      }
       const netSwing = gcPlayImpact(row.game, row.play, row.players).net;
       net.textContent = gcFeedSwingText(netSwing);
       net.className = 'gc-feed-net ' + (Math.abs(netSwing) < GC_SWING_FLAT ? 'is-flat' : (netSwing > 0 ? 'is-pos' : 'is-neg'));
@@ -45002,7 +45094,9 @@
       if (!primed) { primed = true; return; }
       // Oldest first, so where two plays land in one tick the newer wins.
       fresh.reverse().forEach(r => {
-        const dollarTotal = {};
+        const dOn = window.deskDollarsOn && window.deskDollarsOn();
+        let dd = null;
+        if (dOn) { try { dd = deskPlayDollars(r.players); } catch (e) { dd = null; } if (dd && dd.parts.length) (window.__gcPlayDollars || (window.__gcPlayDollars = {}))[gcPlayKey(r.game, r.play)] = dd; }
         const { byLeague, byPlayer } = playParts(r);
         const text = (r.play && r.play.text) || '';
         Object.keys(byLeague).forEach(lid => {
@@ -45011,13 +45105,10 @@
           // Dollars mode: the play's win % swing times what this game is
           // worth in expected winnings.
           let usd = '';
-          if (window.deskDollarsOn && window.deskDollarsOn()) {
-            const ms = deskMoneyStake(lid), sw = parts.reduce((a, x) => a + x.swing, 0);
-            if (ms && Math.abs(ms.stake) >= 1) {
-              const d = sw / 100 * ms.stake;
-              usd = `<span class="lv-pop-usd ${d >= 0 ? 'for' : 'against'}">${d >= 0 ? '+' : '\u2212'}$${Math.abs(d) >= 10 ? Math.round(Math.abs(d)) : Math.abs(d).toFixed(2)}</span>`;
-              dollarTotal[r.game ? r.game.eventId : ''] = (dollarTotal[r.game ? r.game.eventId : ''] || 0) + d;
-            }
+          if (dd) {
+            const lname = ((window.sleeperLeagueData || {})[lid] || { league: {} }).league.name;
+            const d = dd.parts.filter(x => x.name === lname).reduce((a, x) => a + x.d, 0);
+            if (Math.abs(d) >= 0.5) usd = `<span class="lv-pop-usd ${d >= 0 ? 'for' : 'against'}">${deskDollarText(d)}</span>`;
           }
           popUntil[lid] = { cls: 'multi ' + (net >= 0 ? 'for' : 'against'), until: now + 8000,
             title: text, html: `<span class="lv-pop-chips">${parts.map(x => chip('', x.id, x.pts, 'lv-chip')).join('')}</span>${usd}` };
@@ -45036,7 +45127,7 @@
           }
         });
         const ids = Object.keys(byPlayer);
-        const dt = r.game ? dollarTotal[r.game.eventId] : null;
+        const dt = dd ? dd.total : null;
         const dtHtml = dt != null && Math.abs(dt) >= 0.5 ? `<span class="lv-pop-usd ${dt >= 0 ? 'for' : 'against'}">${dt >= 0 ? '+' : '\u2212'}$${Math.round(Math.abs(dt))}</span>` : '';
         if (ids.length && r.game) liveFlash[r.game.eventId] = { until: now + 8000, html: ids.map(id => chip('', id, byPlayer[id], 'sbl-chip')).join('') + dtHtml };
       });
@@ -45143,6 +45234,7 @@
       if (!b) return;
       try { localStorage.setItem('deskSlateDollars_v1', window.deskDollarsOn() ? '0' : '1'); } catch (x) {}
       drawLiveBox();
+      if (window.gcFeedRefreshLive) try { window.gcFeedRefreshLive(); } catch (x) {}
     });
 
     // ---- This week's biggest swings (top stats row) ---------------------
