@@ -97,6 +97,79 @@ function weekView(entry, o) {
   return { your_game: mine, other_games_ranked: rooting };
 }
 
+
+// Final regular-season standings and the first playoff round, built
+// straight from the results rather than the simulation: wins (plus the
+// median game where the league plays one), then points for. Once Sleeper
+// has drawn the league's real bracket, that bracket is the answer -- it
+// knows rules this can't (divisions, a points-for wildcard, re-seeding).
+async function playoffPicture(desk, entry) {
+  const league = entry.league, id = league.league_id, S = league.settings || {};
+  const start = Number(S.playoff_week_start) || 15, regular = Math.max(1, start - 1);
+  const nTeams = Math.min(entry.allRosters.length, Number(S.playoff_teams) || 6);
+  const live = Number(entry.week) || 0;
+  const liveFinal = !!desk.window.__ppLiveWeekFinal[league.season + '_' + live];
+  const median = !!S.league_average_match;
+  const rec = {};
+  entry.allRosters.forEach(r => { rec[r.roster_id] = { w: 0, l: 0, t: 0, pf: 0 }; });
+  let weeksDone = 0;
+  for (let w = 1; w <= regular; w++) {
+    const done = !live || w < live || (w === live && liveFinal);
+    if (!done) continue;
+    const ms = await desk.window.sleeperFetch(`/league/${id}/matchups/${w}`).catch(() => []);
+    if (!Array.isArray(ms) || !ms.some(m => desk.engine.ppMatchupPoints(league, m) > 0)) continue;
+    weeksDone++;
+    const byM = {};
+    ms.forEach(m => {
+      const p = desk.engine.ppMatchupPoints(league, m);
+      if (rec[m.roster_id]) rec[m.roster_id].pf += p;
+      if (m.matchup_id != null) (byM[m.matchup_id] = byM[m.matchup_id] || []).push({ id: m.roster_id, p });
+    });
+    Object.values(byM).forEach(pair => {
+      if (pair.length !== 2 || !rec[pair[0].id] || !rec[pair[1].id]) return;
+      const [a, b] = pair;
+      if (a.p > b.p) { rec[a.id].w++; rec[b.id].l++; } else if (b.p > a.p) { rec[b.id].w++; rec[a.id].l++; } else { rec[a.id].t++; rec[b.id].t++; }
+    });
+    if (median) {
+      const pts = ms.filter(m => rec[m.roster_id]).map(m => ({ id: m.roster_id, p: desk.engine.ppMatchupPoints(league, m) })).sort((x, y) => y.p - x.p);
+      const half = Math.floor(pts.length / 2);
+      pts.forEach((x, k) => { if (k < half) rec[x.id].w++; else rec[x.id].l++; });
+    }
+  }
+  const complete = weeksDone >= regular;
+  const order = Object.keys(rec).map(Number).sort((a, b) => {
+    const A = rec[a], B = rec[b];
+    return (B.w + B.t / 2) - (A.w + A.t / 2) || B.pf - A.pf;
+  });
+  const row = (rid, seed) => ({ seed, team: teamName(entry, rid), manager: manager(entry, rid), roster_id: rid,
+    record: `${rec[rid].w}-${rec[rid].l}${rec[rid].t ? '-' + rec[rid].t : ''}`, points_for: Math.round(rec[rid].pf * 100) / 100 });
+  const standings = order.map((rid, i) => row(rid, i + 1));
+
+  // Sleeper's own bracket, once it has teams in it.
+  let bracket = null;
+  try { bracket = await desk.window.sleeperFetch(`/league/${id}/winners_bracket`); } catch (e) { bracket = null; }
+  const r1 = Array.isArray(bracket) ? bracket.filter(m => m.r === 1) : [];
+  if (r1.length && r1.every(m => typeof m.t1 === 'number' && typeof m.t2 === 'number')) {
+    const inR1 = new Set(r1.flatMap(m => [m.t1, m.t2]));
+    const byes = bracket.filter(m => m.r === 2).flatMap(m => [m.t1, m.t2]).filter(t => typeof t === 'number' && !inR1.has(t));
+    return { source: 'sleeper_bracket', complete, standings,
+      byes: byes.map(rid => ({ team: teamName(entry, rid), roster_id: rid })),
+      first_round: r1.map(m => ({ a: teamName(entry, m.t1), a_roster_id: m.t1, b: teamName(entry, m.t2), b_roster_id: m.t2 })) };
+  }
+  // Not drawn yet: the usual bracket off the standings -- the top seeds
+  // rest, then best left plays worst left (3 v 6, 4 v 5 in a six-team field).
+  const byeCount = Math.max(0, Math.pow(2, Math.ceil(Math.log2(nTeams))) - nTeams);
+  const field = order.slice(0, nTeams);
+  const rest = field.slice(byeCount), first_round = [];
+  for (let i = 0; i < rest.length / 2; i++) {
+    const a = rest[i], b = rest[rest.length - 1 - i];
+    first_round.push({ a: teamName(entry, a), a_seed: byeCount + i + 1, a_roster_id: a, b: teamName(entry, b), b_seed: nTeams - i, b_roster_id: b });
+  }
+  return { source: complete ? 'final_standings' : 'standings_so_far', complete, standings,
+    byes: field.slice(0, byeCount).map((rid, i) => ({ seed: i + 1, team: teamName(entry, rid), roster_id: rid })), first_round,
+    note: 'Seeded by wins then points for. Divisions or league-specific seeding rules are not known until Sleeper draws the bracket.' };
+}
+
 export const TOOLS = {
   list_leagues: {
     description: "List a Sleeper user's fantasy football leagues this season with their team, record and the current week. Call this first to learn league names.",
@@ -135,6 +208,25 @@ export const TOOLS = {
         out.push(Object.assign({ league: e.league.name }, o ? oddsRow(e, o, e.roster.roster_id) : { note: 'Not enough results yet.' }));
       }
       return { leagues: out.sort((a, b) => (b.title_pct || 0) - (a.title_pct || 0)) };
+    },
+  },
+  playoff_matchups: {
+    description: "Who the user plays in the first playoff round in each league (or one league), or whether they have a bye or missed the playoffs. Uses Sleeper's real bracket once it is drawn; before that, the final standings (wins, then points for) with the usual bracket. Not a simulation.",
+    input: { username: 'string', league: 'string?' },
+    async run(desk, { username, league }) {
+      const { entries } = await desk.leagues(username);
+      const list = league ? [needLeague(entries, league)] : entries;
+      const out = [];
+      for (const e of list) {
+        const pic = await playoffPicture(desk, e), me = e.roster.roster_id;
+        const g = pic.first_round.find(m => m.a_roster_id === me || m.b_roster_id === me);
+        const seed = (pic.standings.find(r => r.roster_id === me) || {}).seed;
+        const status = pic.byes.some(b => b.roster_id === me) ? 'bye'
+          : g ? 'playing ' + (g.a_roster_id === me ? g.b : g.a) : 'out';
+        out.push(Object.assign({ league: e.league.name, you: status, your_seed_by_standings: seed, source: pic.source, regular_season_complete: pic.complete },
+          league ? { byes: pic.byes, first_round: pic.first_round, standings: pic.standings, note: pic.note } : {}));
+      }
+      return league ? out[0] : { leagues: out };
     },
   },
   this_week: {

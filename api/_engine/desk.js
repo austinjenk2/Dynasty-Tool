@@ -80,6 +80,18 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
   // The full player list is ~5MB; fetched once per Desk.
   const players = () => dictPromise || (dictPromise = window.sleeperFetch('/players/nfl').then(d => (window.__sleeperPlayerDict = d)));
 
+  // Every NFL game of the week final, from ESPN's scoreboard.
+  async function weekAllFinal(season, week) {
+    const res = await fetchImpl(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?week=${week}&year=${season}&seasontype=2`);
+    if (!res.ok) throw new Error('ESPN ' + res.status);
+    const data = await res.json();
+    const ev = data.events || [];
+    return ev.length > 0 && ev.every(e => {
+      const t = e.competitions && e.competitions[0] && e.competitions[0].status && e.competitions[0].status.type;
+      return !!t && (t.completed === true || t.state === 'post');
+    });
+  }
+
   // A user's leagues for the current season, each as the "entry" shape the
   // page uses: { league, roster, allRosters, users, week }.
   const leaguesCache = new Map();
@@ -99,6 +111,14 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
     const season = st.league_season || st.season;
     const week = Number(st.display_week || st.week) || 0;
     window.__sleeperLiveWeek = week;
+    // Is the week being played over? The site reads this off ESPN's slate
+    // (ppBuildPickModels); the server has to do the same, or a week whose
+    // Monday night game has ended is simulated as still to come until
+    // Sleeper rolls the week over on Wednesday.
+    if (week) {
+      const fin = await weekAllFinal(season, week).catch(() => null);
+      if (fin != null) window.__ppLiveWeekFinal[season + '_' + week] = fin;
+    }
     const user = await window.sleeperFetch('/user/' + encodeURIComponent(username));
     if (!user || !user.user_id) throw new Error('No Sleeper user named ' + username);
     const list = await window.sleeperFetch(`/user/${user.user_id}/leagues/nfl/${season}`);
@@ -123,7 +143,7 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
   // doesn't run ten thousand seasons again.
   const oddsCache = new Map();
   function odds(entry) {
-    const k = entry.league.league_id + '|' + entry.week;
+    const k = entry.league.league_id + '|' + entry.week + '|' + (window.__ppLiveWeekFinal[entry.league.season + '_' + entry.week] ? 'F' : '');
     if (!oddsCache.has(k)) oddsCache.set(k, runOdds(entry).catch(err => { oddsCache.delete(k); throw err; }));
     return oddsCache.get(k);
   }
