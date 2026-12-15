@@ -1601,13 +1601,18 @@ export function createSimEngine(host) {
       // that week alone.
       const remainingWeekNumbers = [];
       for (let i = 0; i < regularWeeks; i++) if (!played[i]) remainingWeekNumbers.push(i + 1);
+      // The playoff weeks too: each bracket round is priced off the lineups
+      // the teams can actually field that week.
+      const playoffWeekNumbers = [];
+      for (let w = regularWeeks + 1; w <= Math.min(18, regularWeeks + 3); w++) playoffWeekNumbers.push(w);
+      const poLevelById = {}, poRawById = {}, poVarById = {};
       const weekProjMaps = {};
       if (window.sleeperGetWeekProjections) {
         // Sequential on purpose. These are league-wide payloads and this
         // runs for every league; firing nine at once per league is how a
         // sync starves the requests that matter. The per-week cache means
         // the second league through pays nothing.
-        for (const w of remainingWeekNumbers) {
+        for (const w of remainingWeekNumbers.concat(playoffWeekNumbers)) {
           try {
             const pm = await window.sleeperGetWeekProjections(league.season, w);
             if (pm && Object.keys(pm).length) weekProjMaps[w] = pm;
@@ -1690,6 +1695,39 @@ export function createSimEngine(host) {
           const bb = bbById[r.roster_id];
           if (bb) opt = bb.mean;
           if (wkCount) weekLevelById[r.roster_id] = perWeek;
+          // Each playoff week's best lineup, as a difference from this
+          // roster's overall level (the same scale weekDelta uses).
+          const poLv = {}, poVals = [];
+          playoffWeekNumbers.forEach(w => {
+            const pm = weekProjMaps[w];
+            if (!pm) return;
+            const v = ppHealthyProjection(startable, league, weeksLeftForInjury, pm);
+            if (v != null && v > 0) { poLv[w] = v; poVals.push(v); }
+            // That week's lineup spread, by the Desk's own weekly formula:
+            // each starter's projection times his position's factor, added
+            // in quadrature (sbStartersRemainingVarRaw before kickoff).
+            try {
+              const lu = window.__sbOptimalLineup && window.__sbOptimalLineup(startable, league, pm);
+              const dict = window.__sleeperPlayerDict || {};
+              if (lu && lu.ids && lu.ids.length) {
+                let vv = 0;
+                lu.ids.forEach(id => {
+                  const raw = Number(sbProjectionFor(id, pm, league));
+                  const proj = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+                  const pos = (dict[id] && dict[id].position) || '';
+                  const k = SB_SIGMA_K[pos] != null ? SB_SIGMA_K[pos] : SB_SIGMA_K.DEFAULT;
+                  vv += (k * proj) * (k * proj);
+                });
+                (poVarById[r.roster_id] = poVarById[r.roster_id] || {})[w] = vv;
+              }
+            } catch (e) {}
+          });
+          if (poVals.length) {
+            const base = wkCount ? wkSum / wkCount : poVals.reduce((a, b) => a + b, 0) / poVals.length;
+            const d = {}; Object.keys(poLv).forEach(w => { d[w] = poLv[w] - base; });
+            poLevelById[r.roster_id] = d;
+            poRawById[r.roster_id] = poLv;
+          }
           if (opt != null && opt > 0) { strengthById[r.roster_id] = opt; optSum += opt; optCount++; }
           // Depth, measured on the same pass. Deliberately NOT put through
           // the realism rescale below: that rescale exists to move the
@@ -2022,6 +2060,9 @@ export function createSimEngine(host) {
           id: r.roster_id,
           mean: projectedMean,
           weekDelta,
+          poDelta: poLevelById[r.roster_id] || {},
+          poRaw: poRawById[r.roster_id] || {},
+          poVar: poVarById[r.roster_id] || {},
           sd, tau,
           weeksPlayed: n,
           // Off the results when they cover at least as many games as
@@ -2116,6 +2157,7 @@ export function createSimEngine(host) {
         }).filter(w => w.pairs.length),
         seed: 'season|' + leagueId + '|' + league.season + '|' + (entry.week || 0),
         liveWeek, liveMean: null, liveSd: null,
+        starterCount: ((league.roster_positions || []).filter(x => !/^(BN|IR|TAXI|TX)$/.test(x)).length) || 9,
       };
       // The week being played, once it has started: each team's score is
       // drawn around its live projected finish -- points already scored plus
@@ -2137,7 +2179,18 @@ export function createSimEngine(host) {
             if (!mm) return 0;
             try { const v = sbStartersRemainingVar(mm, null, league, espn, liveWeek); return Number.isFinite(v) && v > 0 ? Math.sqrt(v) : 0; } catch (e) { return 0; }
           });
-          if (mean.some(v => v != null)) { ctx.liveMean = mean; ctx.liveSd = sd; }
+          if (mean.some(v => v != null)) {
+            ctx.liveMean = mean; ctx.liveSd = sd;
+            // The same spread the Slate's win % uses for each game, so the
+            // season odds and the Slate agree on what tonight's game is.
+            const wk = ctx.schedule.find(x => x.week === liveWeek);
+            if (wk && typeof sbMatchupSigma === 'function') {
+              ctx.livePairSigma = wk.pairs.map(([ia, ib]) => {
+                const ma = mOf(model[ia].id), mb = mOf(model[ib].id);
+                try { const v = ma && mb ? sbMatchupSigma(ma, mb, null, league, espn, liveWeek) : null; return Number.isFinite(v) && v > 0 ? v : null; } catch (e) { return null; }
+              });
+            }
+          }
         }
       }
   
@@ -2364,6 +2417,41 @@ export function createSimEngine(host) {
       const weekShift = schedule.map(wk => model.map(m =>
         (m.weekDelta && m.weekDelta[wk.week] != null) ? m.weekDelta[wk.week] : 0));
       const seasonMean = new Array(n).fill(0);
+      // The bracket, priced round by round. Each round is that playoff week's
+      // game: each team's level plus how its best lineup that week compares
+      // with its usual one, against the matchup spread widened by how unsure
+      // both levels are. The level is NOT the per-season draw used for the
+      // regular season -- carrying one lucky draw through every round made
+      // a favourite win its semifinal and its final together, which stacked
+      // title odds onto the top teams.
+      const PP_MAX_ROUNDS = 5;
+      const roundVar = [];
+      const roundStr = [], roundTau2 = model.map(m => (m.tau || 0) * (m.tau || 0));
+      // Priced exactly as the Slate prices a week before kickoff: each team's
+      // projected best lineup for that week, the gap between them, against
+      // the pregame spread. Where a week's projections are missing for any
+      // team, that week falls back to the season level for everyone so the
+      // two sides are on the same footing.
+      for (let rr = 0; rr < PP_MAX_ROUNDS; rr++) {
+        const wk = (ctx.regularWeeks || 0) + 1 + rr;
+        const allRaw = model.every(m => m.poRaw && m.poRaw[wk] > 0);
+        roundStr.push(model.map(m => allRaw ? m.poRaw[wk]
+          : m.mean + ((m.poDelta && m.poDelta[wk] != null) ? m.poDelta[wk] : 0)));
+        roundVar.push(model.map(m => (allRaw && m.poVar && m.poVar[wk] > 0) ? m.poVar[wk] : null));
+      }
+      // The Slate's pregame spread is each starter's projection times a
+      // position factor (about 1), added in quadrature over both lineups. A
+      // lineup of N starters projecting T in all spreads about T / sqrt(N).
+      const nStart = Math.max(1, ctx.starterCount || 9);
+      const ppPlayoffWin = (rr, ia, ib) => {
+        const ri = Math.min(rr, PP_MAX_ROUNDS - 1), str = roundStr[ri], vr = roundVar[ri];
+        // The Desk's weekly spread off both projected lineups where it can be
+        // had; otherwise the same thing estimated from the totals.
+        const sp = (vr[ia] != null && vr[ib] != null)
+          ? Math.max(SB_SIGMA_FLOOR, Math.sqrt(vr[ia] + vr[ib]))
+          : (Math.sqrt((str[ia] * str[ia] + str[ib] * str[ib]) / nStart) || SB_SIGMA_FALLBACK);
+        return Math.min(0.99, Math.max(0.01, sbNormalCdf((str[ia] - str[ib]) / sp)));
+      };
       // Scratch space for the weekly median, sorted in place each week
       // rather than allocated 1,500 times.
       const medianScratch = new Array(n).fill(0);
@@ -2408,6 +2496,28 @@ export function createSimEngine(host) {
           if (ctx.liveMean && schedule[w].week === ctx.liveWeek) {
             for (let i = 0; i < n; i++) {
               if (ctx.liveMean[i] != null) drawn[i] = Math.max(0, ctx.liveMean[i] + ctx.liveSd[i] * ppRandNormal());
+            }
+            // Head to head: the margin drawn with the Slate's own spread, so
+            // the chance each side wins is exactly the Slate's win %.
+            if (ctx.livePairSigma) {
+              const lp = schedule[w].pairs;
+              for (let j = 0; j < lp.length; j++) {
+                const sg = ctx.livePairSigma[j], ia = lp[j][0], ib = lp[j][1];
+                if (!sg || ctx.liveMean[ia] == null || ctx.liveMean[ib] == null) continue;
+                // Each side keeps its own spread (it is his own points that
+                // decide a points race), scaled together so the margin has
+                // exactly the Slate's spread.
+                const sa = ctx.liveSd[ia] || 0, sb = ctx.liveSd[ib] || 0, tot = Math.sqrt(sa * sa + sb * sb);
+                if (tot > 0) {
+                  const c = sg / tot;
+                  drawn[ia] = Math.max(0, ctx.liveMean[ia] + c * sa * ppRandNormal());
+                  drawn[ib] = Math.max(0, ctx.liveMean[ib] + c * sb * ppRandNormal());
+                } else {
+                  const half = sg * ppRandNormal() / 2;
+                  drawn[ia] = ctx.liveMean[ia] + half;
+                  drawn[ib] = ctx.liveMean[ib] - half;
+                }
+              }
             }
           }
           const pairs = schedule[w].pairs;
@@ -2472,6 +2582,7 @@ export function createSimEngine(host) {
           alive[k] = seed <= playoffTeams && standings[seed - 1]
             ? idxOf[standings[seed - 1].id] : -1;
         }
+        let round = 0;
         while (n1 > 1) {
           // The last two still standing are the championship game, whoever
           // wins it.
@@ -2516,27 +2627,21 @@ export function createSimEngine(host) {
             // them played, which is precisely a playoff game's state when
             // it is simulated. Favourites land in the sixties and low
             // seventies on their own, with nothing holding them there.
-            const spread2 = SB_SIGMA_FALLBACK;
-            const edge2 = sbNormalCdf((seasonMean[ia2] - seasonMean[ib2]) / spread2);
-            // The same 1-99 bounds sbWinProbability uses, so the bracket
-            // cannot claim a certainty the matchup screen would refuse to
-            // print. This is a display convention carried over, not a
-            // calibration knob -- the spread above does that work.
-            const pWin2 = Math.min(0.99, Math.max(0.01, edge2));
+            const pWin2 = ppPlayoffWin(round, ia2, ib2);
             const aWins2 = ppRandom() < pWin2;
             nextAlive[m1++] = aWins2 ? ia2 : ib2;
             if (semis) semiLost.push(aWins2 ? ib2 : ia2);
           }
           if (semis && semiLost.length === 2) {
             const [ta, tb] = semiLost;
-            const e3 = sbNormalCdf((seasonMean[ta] - seasonMean[tb]) / SB_SIGMA_FALLBACK);
-            const p3 = Math.min(0.99, Math.max(0.01, e3));
+            const p3 = ppPlayoffWin(round + 1, ta, tb);
             const w3 = ppRandom() < p3 ? ta : tb;
             thirdCounts[model[w3].id]++;
             if (runCombo) runCombo.third[w3]++;
           }
           for (let k = 0; k < m1; k++) alive[k] = nextAlive[k];
           n1 = m1;
+          round++;
         }
         if (alive[0] >= 0) { titleCounts[model[alive[0]].id]++; if (runCombo) runCombo.title[alive[0]]++; }
   
@@ -2649,6 +2754,18 @@ export function createSimEngine(host) {
       return {
         slotProb, playoffProb, byeProb, avgSeed, seedProb, projWins,
         finalProb, titleProb, thirdProb, bracketSize, winDist,
+        // What the bracket was priced from, for the "how this is worked out"
+        // panel: each team's projected level in each playoff week, and how
+        // unsure that level is.
+        bracketMath: {
+          weeks: roundStr.map((_, rr) => (ctx.regularWeeks || 0) + 1 + rr).slice(0, 3),
+          str: Object.fromEntries(model.map((m, i) => [m.id, roundStr.slice(0, 3).map(rs => rs[i])])),
+          tau: Object.fromEntries(model.map(m => [m.id, m.tau || 0])),
+          spread: SB_SIGMA_FALLBACK,
+          starters: nStart,
+          vars: Object.fromEntries(model.map((m, i) => [m.id, roundVar.slice(0, 3).map(rv => rv[i])])),
+          floor: SB_SIGMA_FLOOR,
+        },
         ifWinProb, ifLossProb, games, winOdds, nextCombos,
         teamCount, playoffTeams, byeSlots,
         regularWeeks: ctx.regularWeeks, regularGames: ctx.regularGames,
