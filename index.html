@@ -5793,7 +5793,8 @@
   /* ---- Draft Hub ---------------------------------------------------- */
   .dh-legend { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); margin: 0 0 14px; flex-wrap: wrap; }
   .dh-legend-note { margin-left: auto; font-weight: 600; color: var(--ink); }
-  .dh-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .02em; line-height: 1; white-space: nowrap; }
+  .dh-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 24px; padding: 0 8px; border-radius: 5px; font-size: 12.5px; font-weight: 700; line-height: 1; white-space: nowrap; }
+  .dh-year-leagues { font-size: 12px; font-weight: 700; color: #fff; background: var(--ink); border-radius: 999px; padding: 3px 10px; }
   .dh-own { background: var(--navy); color: #fff; border: 1px solid var(--navy); }
   .dh-acq { background: var(--surface); color: var(--gold); border: 1.5px solid var(--gold); }
   .dh-year { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px 16px; margin-bottom: 16px; }
@@ -5804,11 +5805,12 @@
   .dh-grid { display: grid; gap: 4px; overflow-x: auto; }
   .dh-grid-h { font-size: 10.5px; font-weight: 700; color: var(--faint); text-align: center; padding: 2px 0; letter-spacing: .04em; }
   .dh-grid-r { font-size: 12px; font-weight: 700; color: var(--ink); display: flex; align-items: center; padding-right: 6px; white-space: nowrap; }
-  .dh-cell { min-height: 46px; border: 1px solid var(--border-soft); border-radius: 6px; padding: 4px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 3px; background: var(--bg); position: relative; }
+  .dh-cell { min-height: 60px; border: 1px solid var(--border-soft); border-radius: 6px; padding: 4px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 3px; background: var(--bg); position: relative; }
   .dh-cell.has { background: color-mix(in srgb, var(--navy) 7%, var(--surface)); border-color: color-mix(in srgb, var(--navy) 30%, var(--border-soft)); }
   .dh-cell-n { position: absolute; right: 4px; bottom: 2px; font-size: 10px; font-weight: 800; color: var(--navy); }
-  .dh-cell .dh-chip { cursor: default; }
-  .dh-cell .dh-chip.unsure { opacity: .72; border-style: dashed; }
+  .dh-cell .dh-chip { cursor: default; max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: inline-block; line-height: 21px; }
+  .dh-chip.unsure { border-style: dashed; border-width: 1.5px; }
+  .dh-own.unsure { background: color-mix(in srgb, var(--navy) 14%, var(--surface)); color: var(--navy); }
   .dh-round-row { display: grid; grid-template-columns: 70px 1fr 56px; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border-soft); }
   .dh-round-row:first-of-type { border-top: 0; }
   .dh-round-chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -5858,6 +5860,13 @@
   .dh-rook-table td.dh-lg { white-space: normal; font-size: 12px; color: var(--muted); max-width: 360px; }
   .dh-rook-table tr.is-mine td:first-child { box-shadow: inset 3px 0 0 var(--navy); }
   .dh-foot { font-size: 12px; color: var(--faint); margin-top: 10px; }
+  .dh-logo { width: 22px; height: 22px; object-fit: contain; vertical-align: middle; }
+  .dh-team { display: inline-flex; align-items: center; }
+  td.dh-team { display: table-cell; }
+  .dh-shot { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: var(--bg); vertical-align: middle; margin-right: 8px; }
+  td.dh-who { white-space: nowrap; }
+  .dh-dim { color: var(--faint); font-size: 11.5px; }
+  .dh-board-cons { border: 2px solid var(--navy); }
 </style>
 <!-- Rasterizes a trade card to a canvas for the "export as image" feature
      (Trade History's camera icon) -- real, widely-used library, no key. -->
@@ -13672,6 +13681,7 @@
     <div class="dh-legend">
       <span class="dh-chip dh-own">Own</span> your own pick
       <span class="dh-chip dh-acq">Acq</span> acquired in a trade
+      <span class="dh-chip dh-own unsure">Own</span> dashed: the slot can still move (a playoff result or tiebreak decides it)
       <span class="dh-legend-note" id="dhPicksTotals"></span>
     </div>
     <div id="dhPicksYears"></div>
@@ -45651,11 +45661,15 @@ League arguments take the league's name or part of it.
       .filter(e => e && e.league && e.roster && (typeof sbLeagueIsDynasty !== 'function' || sbLeagueIsDynasty(e.league)));
     // A short tag for a league: the initials of a long name, the front of
     // a one-word one. The full name rides in the tooltip.
+    // Enough of the name to recognise: whole words up to about a dozen
+    // letters. The full name rides in the tooltip.
     function leagueTag(name) {
-      const words = String(name || '').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
+      const words = String(name || '').replace(/[^A-Za-z0-9' ]/g, ' ').trim().split(/\s+/).filter(Boolean);
       if (!words.length) return '?';
-      if (words.length === 1) return words[0].slice(0, 4).toUpperCase();
-      return words.slice(0, 4).map(w => /^\d+$/.test(w) ? w : w[0]).join('').toUpperCase().slice(0, 5);
+      let out = words[0];
+      if (out.length > 13) return out.slice(0, 12) + '\u2026';
+      for (let i = 1; i < words.length && (out + ' ' + words[i]).length <= 14; i++) out += ' ' + words[i];
+      return out;
     }
     function teamOf(e, rosterId) {
       const r = (e.allRosters || []).find(x => Number(x.roster_id) === Number(rosterId));
@@ -45706,11 +45720,12 @@ League arguments take the league's name or part of it.
         const byRound = [1, 2, 3, 4].map(r => ps.filter(p => p.round === r));
         const sum = byRound.map((l, i) => `<b>${l.length}</b> ${ord(i + 1)}${l.length === 1 ? '' : 's'}`).join(' &middot; ')
           + ` &middot; <b>${ps.filter(p => !p.own).length}</b> acquired`;
+        const nLeagues = new Set(ps.map(p => p.e.league.league_id)).size;
         const slotted = ps.some(p => p.slot);
         let body;
         if (slotted && yi === 0) {
           // A grid: rounds down, slots across.
-          const cols = `70px repeat(${maxTeams}, minmax(64px, 1fr))`;
+          const cols = `44px repeat(${maxTeams}, minmax(84px, 1fr))`;
           let g = `<div class="dh-grid" style="grid-template-columns:${cols}"><div></div>`;
           for (let s = 1; s <= maxTeams; s++) g += `<div class="dh-grid-h">${String(s).padStart(2, '0')}</div>`;
           [1, 2, 3, 4].forEach(r => {
@@ -45729,7 +45744,7 @@ League arguments take the league's name or part of it.
             byRound[r - 1].sort((a, b) => (a.own === b.own ? 0 : a.own ? -1 : 1) || a.e.league.name.localeCompare(b.e.league.name, undefined, { numeric: true })).map(p => chip(p)).join('') || '<span class="dh-year-sum">none</span>'
           }</div><div class="dh-round-n">${byRound[r - 1].length}</div></div>`).join('');
         }
-        return `<div class="dh-year"><div class="dh-year-head"><h2>${yr}</h2><span class="dh-year-sum">${sum}</span></div>${body}</div>`;
+        return `<div class="dh-year"><div class="dh-year-head"><h2>${yr}</h2><span class="dh-year-leagues">${nLeagues} league${nLeagues === 1 ? '' : 's'}</span><span class="dh-year-sum">${sum}</span></div>${body}</div>`;
       }).join('');
 
       const tbl = document.getElementById('dhPicksByLeague');
@@ -45782,6 +45797,8 @@ League arguments take the league's name or part of it.
       return rows.filter(r => (!mineOnly || r.mine) && (!q || r.name.toLowerCase().includes(q) || r.e.league.name.toLowerCase().includes(q) || String(r.manager).toLowerCase().includes(q)));
     }
     const pk = (r, top, sub) => `<div class="dh-pk dh-b-${esc(r.pos)}${r.mine ? ' mine' : ''}" title="${esc(r.e.league.name + ' — ' + r.slot + ' (#' + r.pickNo + ') — ' + r.manager)}"><div class="dh-pk-p">${top}</div><div class="dh-pk-m">${sub}</div></div>`;
+    const logo = (team) => team && team !== 'FA' && typeof sbTeamLogoUrl === 'function'
+      ? `<img class="dh-logo" src="${sbTeamLogoUrl(team)}" alt="${esc(team)}" title="${esc(team)}" onerror="this.replaceWith(document.createTextNode('${esc(team)}'))">` : esc(team || 'FA');
     const posTag = (pos) => pos ? `<span class="dh-pos dh-pos-${esc(pos)}">${esc(pos)}</span>` : '';
     let trackMode = 'slot';
     function renderTrack() {
@@ -45806,10 +45823,11 @@ League arguments take the league's name or part of it.
           const r0 = list[0], teams = r0.teams;
           const avgR = Math.floor((avg - 1) / teams) + 1, avgS = Math.round(((avg - 1) % teams) + 1);
           const nums = list.map(r => r.pickNo), hi = Math.min(...nums), lo = Math.max(...nums);
-          return `<div class="dh-player"><div class="dh-player-head"><h3>${posTag(r0.pos)}${esc(r0.name)}</h3><span class="dh-stat">${esc(r0.team || '')}</span>
-            <span class="dh-stat">Drafted <b>${list.length}&times;</b></span><span class="dh-stat">Avg <b>${slotLabel(avgR, avgS)}</b></span>
+          const nMine = list.filter(r => r.mine).length;
+          return `<div class="dh-player"><div class="dh-player-head"><h3>${posTag(r0.pos)}${esc(r0.name)}</h3><span class="dh-stat dh-team">${logo(r0.team)}</span>
+            <span class="dh-stat">Avg <b>${slotLabel(avgR, avgS)}</b></span><span class="dh-stat">ADP <b>${avg.toFixed(1)}</b></span>
             <span class="dh-stat">Range <b>${list.find(r => r.pickNo === hi).slot}</b>&ndash;<b>${list.find(r => r.pickNo === lo).slot}</b></span>
-            ${list.some(r => r.mine) ? `<span class="dh-stat"><b>You: ${list.filter(r => r.mine).length}</b></span>` : ''}</div>
+            ${nMine ? `<span class="dh-stat"><b>You: ${nMine}</b> (${Math.round(100 * nMine / list.length)}%)</span>` : ''}</div>
             <div class="dh-slots">${list.sort((a, b) => a.pickNo - b.pickNo).map(r => `<span class="dh-slotpill${r.mine ? ' mine' : ''}" title="${esc(r.manager)}"><b>${esc(r.slot)}</b>${esc(r.e.league.name)} &middot; ${esc(r.manager)}</span>`).join('')}</div></div>`;
         }).join('');
       } else {
@@ -45818,7 +45836,23 @@ League arguments take the league's name or part of it.
         const keep = new Set(rows.map(r => r.e.league.league_id));
         all.filter(r => keep.has(r.e.league.league_id)).forEach(r => { const k = r.e.league.league_id; if (!by.has(k)) by.set(k, []); by.get(k).push(r); });
         const mineOnly = !!(document.getElementById('dhTrackMine') || {}).checked;
-        host.innerHTML = [...by.values()].sort((a, b) => a[0].e.league.name.localeCompare(b[0].e.league.name, undefined, { numeric: true })).map(list => {
+        // The consensus board: every player at his average pick across your
+        // leagues, laid back out as one draft.
+        const byP = new Map();
+        all.forEach(r => { if (!byP.has(r.pid)) byP.set(r.pid, []); byP.get(r.pid).push(r); });
+        const cTeams = Math.round(all.reduce((a, r) => a + r.teams, 0) / all.length) || 12;
+        const cRounds = Math.max(...all.map(r => r.rounds || r.round));
+        const cons = [...byP.values()].map(l => ({ r: l[0], adp: l.reduce((a, x) => a + x.pickNo, 0) / l.length, n: l.length, mine: l.filter(x => x.mine).length }))
+          .filter(x => x.n >= Math.max(2, Math.ceil(by.size * 0.15)) || byP.size <= cTeams * cRounds)
+          .sort((a, b) => a.adp - b.adp).slice(0, cTeams * cRounds);
+        let cg = `<div class="dh-bgrid" style="grid-template-columns:repeat(${cTeams}, minmax(74px,1fr))">`;
+        cons.forEach((x, i) => {
+          const rd = Math.floor(i / cTeams) + 1, sl = (i % cTeams) + 1;
+          cg += `<div class="dh-bcell dh-t-${esc(x.r.pos)}${x.mine ? ' mine' : ''}" title="${esc(x.r.name + ' \u2014 ADP ' + x.adp.toFixed(1) + ', drafted in ' + x.n + ' leagues' + (x.mine ? ', you took him ' + x.mine + 'x' : ''))}"><div class="n">${slotLabel(rd, sl)} &middot; ${x.adp.toFixed(1)}</div><div class="p">${esc(x.r.name)}</div><div class="m">${esc(x.r.pos)} &middot; ${esc(x.r.team || 'FA')}</div></div>`;
+        });
+        cg += '</div>';
+        const consHtml = `<div class="dh-board dh-board-cons"><div class="dh-board-head"><h3>Consensus Board</h3><span>Your ${by.size} league${by.size === 1 ? '' : 's'}' drafts averaged into one &middot; small number is ADP &middot; highlighted: you drafted him somewhere</span></div>${cg}</div>`;
+        host.innerHTML = consHtml + [...by.values()].sort((a, b) => a[0].e.league.name.localeCompare(b[0].e.league.name, undefined, { numeric: true })).map(list => {
           const r0 = list[0], teams = r0.teams, rounds = Math.max(...list.map(r => r.round));
           let g = `<div class="dh-bgrid" style="grid-template-columns:repeat(${teams}, minmax(74px,1fr))">`;
           for (let rd = 1; rd <= rounds; rd++) for (let s = 1; s <= teams; s++) {
@@ -45857,16 +45891,20 @@ League arguments take the league's name or part of it.
         const val = typeof ppValueForPlayerId === 'function' ? Number(ppValueForPlayerId(id, dict)) || 0 : 0;
         const avg = d.length ? d.reduce((s, r) => s + r.pickNo, 0) / d.length : null;
         const mine = entries.filter(e => (e.roster.players || []).includes(id)).map(e => e.league.name);
-        return { id, name, pos, team: p.team || (d[0] && d[0].team) || 'FA', college: p.college || '', age: p.age || '', val, d, avg, mine };
+        const born = p.birth_date ? Date.parse(p.birth_date) : NaN;
+        const age = Number.isFinite(born) ? ((Date.now() - born) / (365.25 * 864e5)).toFixed(1) : (p.age || '');
+        return { id, name, pos, team: p.team || (d[0] && d[0].team) || 'FA', college: p.college || '', age, val, d, avg, mine };
       }).filter(r => (!rookPos || r.pos === rookPos) && (!q || r.name.toLowerCase().includes(q) || r.college.toLowerCase().includes(q) || r.team.toLowerCase().includes(q)))
         .filter(r => r.val > 0 || r.d.length)
         .sort((a, b) => b.val - a.val || (a.avg || 999) - (b.avg || 999)).slice(0, 150);
       const teams0 = (list.find(r => r.d.length) || { d: [{ teams: 12 }] }).d[0].teams;
-      tbl.innerHTML = `<thead><tr><th>#</th><th>Player</th><th>Pos</th><th>Team</th><th>College</th><th>Age</th><th>Desk value</th><th>Your leagues' ADP</th><th>Drafted</th><th>On your teams</th></tr></thead><tbody>` +
+      const nLeagues = entries.length || 1;
+      tbl.innerHTML = `<thead><tr><th>#</th><th>Player</th><th>Pos</th><th>Team</th><th>College</th><th>Age</th><th>Desk value</th><th>ADP</th><th>Exposure</th><th>Teams</th><th>Your leagues</th></tr></thead><tbody>` +
         (list.map((r, i) => {
-          const adp = r.avg != null ? slotLabel(Math.floor((r.avg - 1) / teams0) + 1, Math.round(((r.avg - 1) % teams0) + 1)) : '&mdash;';
-          return `<tr class="${r.mine.length ? 'is-mine' : ''}"><td>${i + 1}</td><td><b>${esc(r.name)}</b></td><td><span class="dh-pos dh-pos-${esc(r.pos)}">${esc(r.pos)}</span></td><td>${esc(r.team)}</td><td>${esc(r.college)}</td><td>${esc(r.age)}</td><td>${r.val ? r.val.toFixed(2) : '&mdash;'}</td><td>${adp}</td><td>${r.d.length || '&mdash;'}</td><td class="dh-lg">${r.mine.length ? esc(r.mine.join(', ')) : '&mdash;'}</td></tr>`;
-        }).join('') || '<tr><td colspan="10">No rookies match.</td></tr>') + '</tbody>';
+          const adp = r.avg != null ? `${slotLabel(Math.floor((r.avg - 1) / teams0) + 1, Math.round(((r.avg - 1) % teams0) + 1))} <span class="dh-dim">(${r.avg.toFixed(1)})</span>` : '&mdash;';
+          const shot = typeof sbHeadshotUrl === 'function' ? `<img class="dh-shot" src="${sbHeadshotUrl(r.id)}" alt="" onerror="this.style.visibility='hidden'">` : '';
+          return `<tr class="${r.mine.length ? 'is-mine' : ''}"><td>${i + 1}</td><td class="dh-who">${shot}<b>${esc(r.name)}</b></td><td><span class="dh-pos dh-pos-${esc(r.pos)}">${esc(r.pos)}</span></td><td class="dh-team">${logo(r.team)}</td><td>${esc(r.college)}</td><td>${esc(r.age)}</td><td>${r.val ? r.val.toFixed(2) : '&mdash;'}</td><td>${adp}</td><td><b>${Math.round(100 * r.mine.length / nLeagues)}%</b></td><td>${r.mine.length}</td><td class="dh-lg">${r.mine.length ? esc(r.mine.join(', ')) : '&mdash;'}</td></tr>`;
+        }).join('') || '<tr><td colspan="11">No rookies match.</td></tr>') + '</tbody>';
     }
 
     // ---- Wiring ---------------------------------------------------------
