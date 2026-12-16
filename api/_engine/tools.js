@@ -170,9 +170,18 @@ async function playoffPicture(desk, entry) {
     note: 'Seeded by wins then points for. Divisions or league-specific seeding rules are not known until Sleeper draws the bracket.' };
 }
 
+// Sleeper keeps the deadline as a week number in league settings; 99 (or
+// none set) means trades never lock. Trades stay open through that week.
+function tradeDeadline(e, week) {
+  const d = Number(e.league.settings && e.league.settings.trade_deadline);
+  if (!d || d >= 99) return { trade_deadline_week: null, trades_open: true, trade_deadline: 'none' };
+  const open = Number(week) <= d;
+  return { trade_deadline_week: d, trades_open: open, trade_deadline: open ? `week ${d}` : `passed (week ${d})` };
+}
+
 export const TOOLS = {
   list_leagues: {
-    description: "List a Sleeper user's fantasy football leagues this season with their team, record and the current week. Call this first to learn league names.",
+    description: "List a Sleeper user's fantasy football leagues this season with their team, record, the current week and each league's trade deadline. Call this first to learn league names.",
     input: { username: 'string' },
     async run(desk, { username }) {
       const { season, week, entries } = await desk.leagues(username);
@@ -186,6 +195,7 @@ export const TOOLS = {
             teams: e.allRosters.length,
             playoff_teams: (e.league.settings && e.league.settings.playoff_teams) || null,
             best_ball: !!(e.league.settings && e.league.settings.best_ball),
+            ...tradeDeadline(e, week),
           };
         }),
       };
