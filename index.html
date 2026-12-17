@@ -25417,6 +25417,7 @@
       window.__deskBracketCache[leagueId] = { at: Date.now(), p: br };
     }
     br = await br;
+    if (window.__deskBracketCache[leagueId]) window.__deskBracketCache[leagueId].v = br;
     const out = {};
     const games = Array.isArray(br) ? br.filter(m => m && m.r === round && !(m.p > 1)) : [];
     if (games.length && games.every(m => typeof m.t1 === 'number' && typeof m.t2 === 'number')) {
@@ -31229,7 +31230,7 @@
   // leagues exist. Every place below that walks your leagues goes through
   // this, so they can't drift apart again.
   function gcVisibleLeagueEntries() {
-    const tankList = (typeof sbGetTankList === 'function') ? sbGetTankList() : new Set();
+    const tankList = window.sbSlateHidden ? window.sbSlateHidden() : (typeof sbGetTankList === 'function') ? sbGetTankList() : new Set();
     return Object.values(window.sleeperLeagueData || {}).filter(e =>
       e && e.myMatchup && e.oppMatchup && e.league && !tankList.has(e.league.name));
   }
@@ -34556,6 +34557,40 @@
     try { localStorage.setItem(SB_TANK_KEY, JSON.stringify(Array.from(set))); } catch (e) {}
   }
 
+  // ---- What The Slate shows by default ---------------------------------
+  // Out of the playoff race in the regular season (no simulated season
+  // gets you in), or out of the playoffs once they start (missed them, or
+  // lost in the winners bracket), and a league drops off The Slate on its
+  // own. Your own checks still win: tick a league back on and it stays.
+  const SB_FORCE_IN_KEY = 'deskSlateForceIn_v1';
+  function sbForceIn() {
+    try { return new Set(JSON.parse(localStorage.getItem(SB_FORCE_IN_KEY) || '[]')); } catch (e) { return new Set(); }
+  }
+  function sbAutoHidden() {
+    const out = new Set();
+    Object.values(window.sleeperLeagueData || {}).forEach(e => {
+      if (!e || !e.league || !e.roster) return;
+      const me = Number(e.roster.roster_id);
+      const o = window.ppTeamOdds ? window.ppTeamOdds(e, me) : null;
+      if (o && o.playoff === 0) { out.add(e.league.name); return; }
+      const hit = window.__deskBracketCache && window.__deskBracketCache[e.league.league_id];
+      const br = hit && Array.isArray(hit.v) ? hit.v : null;
+      if (br && br.some(m => m && !(m.p > 1) && Number(m.l) === me)) out.add(e.league.name);
+    });
+    return out;
+  }
+  function sbSlateHidden() {
+    const set = sbGetTankList(), force = sbForceIn();
+    sbAutoHidden().forEach(n => { if (!force.has(n)) set.add(n); });
+    return set;
+  }
+  function sbSaveSlateHidden(set) {
+    const auto = sbAutoHidden();
+    try { localStorage.setItem(SB_FORCE_IN_KEY, JSON.stringify([...auto].filter(n => !set.has(n)))); } catch (e) {}
+    sbSaveTankList(new Set([...set].filter(n => !auto.has(n))));
+  }
+  window.sbSlateHidden = sbSlateHidden;
+
   // ---- League checklists (Tanking Teams / Irrelevant Leagues) ---------
   // Both of these lists sit on pages that redraw every sync and every
   // score, and each redraw used to replace the whole list -- so a click
@@ -34621,15 +34656,15 @@
     if (!chipsEl) return;
     const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e.roster);
     if (!entries.length) return;
-    const tankList = sbGetTankList();
+    const tankList = sbSlateHidden();
     const names = entries.map(e => e.league.name).sort();
     // Not pruned: this runs while leagues are still loading after a
     // refresh, and pruning then forgot unchecked leagues.
     chipsEl.__names = names;
     deskChecklistSync(chipsEl, names, tankList);
     const count = (set) => { if (countEl) countEl.textContent = `(${chipsEl.__names.filter(n => !set.has(n)).length} of ${chipsEl.__names.length})`; };
-    deskChecklistWire(chipsEl, () => chipsEl.__names, sbGetTankList,
-      (set) => { sbSaveTankList(set); count(set); },
+    deskChecklistWire(chipsEl, () => chipsEl.__names, sbSlateHidden,
+      (set) => { sbSaveSlateHidden(set); count(set); },
       () => { if (window.renderRealScoreboard) window.renderRealScoreboard(); });
     count(tankList);
   }
@@ -34722,7 +34757,7 @@
     // 14" -- see sbMatchupsWonOdds.
     const weekWinProbs = [];
     renderSbTankChips();
-    const tankList = sbGetTankList();
+    const tankList = sbSlateHidden();
     const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e.roster && !tankList.has(e.league.name));
     if (!entries.length) return;
     const myGen = ++sbRenderGen;

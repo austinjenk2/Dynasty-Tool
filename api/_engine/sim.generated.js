@@ -1090,6 +1090,7 @@ export function createSimEngine(host) {
         window.__deskBracketCache[leagueId] = { at: Date.now(), p: br };
       }
       br = await br;
+      if (window.__deskBracketCache[leagueId]) window.__deskBracketCache[leagueId].v = br;
       const out = {};
       const games = Array.isArray(br) ? br.filter(m => m && m.r === round && !(m.p > 1)) : [];
       if (games.length && games.every(m => typeof m.t1 === 'number' && typeof m.t2 === 'number')) {
