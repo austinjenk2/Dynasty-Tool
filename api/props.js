@@ -325,7 +325,9 @@ export default async function handler(req, res) {
 
     const state = q.season && q.week ? { season: String(q.season), week: Number(q.week) } : await nflState();
     let pull = null;
-    if (req.method === 'POST') {
+    // ?pull=1 on a GET does the same as POST, under the same 20-hour rule.
+    const wantPull = req.method === 'POST' || q.pull === '1';
+    if (wantPull) {
       const rows = await store.snapshots(state.season, state.week);
       const last = rows[rows.length - 1];
       pull = (!last || Date.now() - Date.parse(last.fetched_at) > REFRESH_AFTER_MS)
@@ -333,7 +335,7 @@ export default async function handler(req, res) {
         : { pulled: 0, reason: 'Stored lines are under 20 hours old' };
     }
     const merged = merge(await store.snapshots(state.season, state.week));
-    res.setHeader('Cache-Control', req.method === 'POST' ? 'no-store' : 's-maxage=300, stale-while-revalidate=600');
+    res.setHeader('Cache-Control', wantPull ? 'no-store' : 's-maxage=300, stale-while-revalidate=600');
     res.status(200).json(Object.assign({ mode: 'live', pull }, state, merged || { games: null }));
   } catch (e) {
     console.log('props: failed', e.message);
