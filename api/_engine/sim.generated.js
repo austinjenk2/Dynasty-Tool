@@ -3018,7 +3018,7 @@ export function createSimEngine(host) {
       const mine = all.find(m => m.roster_id === roster.roster_id);
       if (!mine) return st;
       const L = entry.league, pts = ppMatchupPoints(L, mine);
-      const opp = all.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== mine.roster_id);
+      const opp = all.find(m => m.matchup_id != null && m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== mine.roster_id);
       let w = 0, l = 0, t = 0;
       if (opp) { const o = ppMatchupPoints(L, opp); if (pts > o) w++; else if (pts < o) l++; else t++; }
       if (hasMedian) {

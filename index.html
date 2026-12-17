@@ -13633,7 +13633,7 @@
           const matchups = await sleeperGetWeekMatchups(entry.league.league_id, week);
           myMatchup = matchups.find(m => m.roster_id === entry.roster.roster_id) || null;
           oppMatchup = myMatchup
-            ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== entry.roster.roster_id)
+            ? matchups.find(m => m.matchup_id != null && m.matchup_id === myMatchup.matchup_id && m.roster_id !== entry.roster.roster_id)
             : null;
         }
         if (myMatchup && oppMatchup) entries.push({ league: entry.league, myMatchup, oppMatchup });
@@ -15588,7 +15588,7 @@
           if (!wk || !wk.length) continue;
           const mine = wk.find(m => m.roster_id === rosterId);
           if (!mine) continue;
-          const opp = wk.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== rosterId);
+          const opp = wk.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== rosterId);
           if (!opp) continue;
           const my = mine.points || 0, their = opp.points || 0;
           if (my === 0 && their === 0) continue;
@@ -20064,7 +20064,7 @@
           const matchups = await sleeperGetWeekMatchups(entry.league.league_id, week);
           myMatchup = matchups.find(m => m.roster_id === entry.roster.roster_id) || null;
           oppMatchup = myMatchup
-            ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== entry.roster.roster_id)
+            ? matchups.find(m => m.matchup_id != null && m.matchup_id === myMatchup.matchup_id && m.roster_id !== entry.roster.roster_id)
             : null;
         }
         if (myMatchup && oppMatchup) entries.push({ league: entry.league, myMatchup, oppMatchup });
@@ -21457,7 +21457,7 @@
             : ((prevEntry && prevEntry.week === week && prevEntry.allMatchups && prevEntry.allMatchups.length) ? prevEntry.allMatchups : (allMatchups[i] || []));
           const myMatchup = myRoster ? matchups.find(m => m.roster_id === myRoster.roster_id) : null;
           const oppMatchup = myMatchup
-            ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== myRoster.roster_id)
+            ? matchups.find(m => m.matchup_id != null && m.matchup_id === myMatchup.matchup_id && m.roster_id !== myRoster.roster_id)
             : null;
           const oppRoster = oppMatchup ? leagueRosters.find(r => r.roster_id === oppMatchup.roster_id) : null;
           const users = allUsers[i] || [];
@@ -22248,7 +22248,7 @@
         const allMatchups = entry.allMatchups || [];
         rosterMatchup = allMatchups.find(m => m.roster_id === activeRoster.roster_id) || null;
         rosterOppMatchup = rosterMatchup
-          ? allMatchups.find(m => m.matchup_id === rosterMatchup.matchup_id && m.roster_id !== activeRoster.roster_id)
+          ? allMatchups.find(m => m.matchup_id != null && m.matchup_id === rosterMatchup.matchup_id && m.roster_id !== activeRoster.roster_id)
           : null;
         const rosterOppRoster = rosterOppMatchup ? allRosters.find(r => r.roster_id === rosterOppMatchup.roster_id) : null;
         rosterOppUser = rosterOppRoster ? (entry.users || []).find(u => u.user_id === rosterOppRoster.owner_id) : null;
@@ -22559,7 +22559,7 @@
       if (!weekMatchups || !weekMatchups.length) return null;
       const mine = weekMatchups.find(m => m.roster_id === rosterId);
       if (!mine) return null;
-      const opp = weekMatchups.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== rosterId);
+      const opp = weekMatchups.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== rosterId);
       const myScore = mine.points || 0;
       const oppScore = opp ? (opp.points || 0) : 0;
       const leagueAvg = weekMatchups.reduce((sum, m) => sum + (m.points || 0), 0) / weekMatchups.length;
@@ -22946,7 +22946,7 @@
         const notPlayed = !row || (row.myScore === 0 && row.oppScore === 0);
         if (!notPlayed && week === currentWeek && !currentWeekComplete) {
           const mine = weekMatchups.find(m => m.roster_id === myRoster.roster_id);
-          const opp = weekMatchups.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== myRoster.roster_id);
+          const opp = weekMatchups.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== myRoster.roster_id);
           const myLiveProj = sbMatchupProjectedTotal(mine, null, league, currentWeekEspnGameData, week);
           const oppLiveProj = opp ? sbMatchupProjectedTotal(opp, null, league, currentWeekEspnGameData, week) : null;
           const winPct = oppLiveProj != null
@@ -24479,7 +24479,7 @@
           rows.push({ week, isPlayoffWeek, bye: true });
           continue;
         }
-        const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== rosterId);
+        const opp = ms.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== rosterId);
         // A matchup id with nobody on the other side of it. Sleeper does
         // this for a league with an odd number of teams, and briefly for a
         // playoff round whose bracket is only half filled in. There is no
@@ -25487,7 +25487,7 @@
       const matchups = await sleeperGetWeekMatchups(entry.league.league_id, w);
       const myMatchup = matchups.find(m => m.roster_id === entry.roster.roster_id) || null;
       const oppMatchup = myMatchup
-        ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== entry.roster.roster_id)
+        ? matchups.find(m => m.matchup_id != null && m.matchup_id === myMatchup.matchup_id && m.roster_id !== entry.roster.roster_id)
         : null;
 
       if (!myMatchup) {
@@ -25584,7 +25584,7 @@
         const matchups = await window.deskApplyPlayoffPairing(entry.league.league_id, w, await window.sleeperFetch(`/league/${entry.league.league_id}/matchups/${w}`));
         const myMatchup = matchups.find(m => m.roster_id === entry.roster.roster_id) || null;
         const oppMatchup = myMatchup
-          ? matchups.find(m => m.matchup_id === myMatchup.matchup_id && m.roster_id !== entry.roster.roster_id)
+          ? matchups.find(m => m.matchup_id != null && m.matchup_id === myMatchup.matchup_id && m.roster_id !== entry.roster.roster_id)
           : null;
         const oppRoster = oppMatchup ? (entry.allRosters || []).find(r => r.roster_id === oppMatchup.roster_id) : null;
         const oppUser = oppRoster ? (entry.users || []).find(u => u.user_id === oppRoster.owner_id) : null;
@@ -28906,7 +28906,7 @@
     const mine = all.find(m => m.roster_id === roster.roster_id);
     if (!mine) return st;
     const L = entry.league, pts = ppMatchupPoints(L, mine);
-    const opp = all.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== mine.roster_id);
+    const opp = all.find(m => m.matchup_id != null && m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== mine.roster_id);
     let w = 0, l = 0, t = 0;
     if (opp) { const o = ppMatchupPoints(L, opp); if (pts > o) w++; else if (pts < o) l++; else t++; }
     if (hasMedian) {
@@ -29743,7 +29743,7 @@
       if (!Array.isArray(ms) || !ms.length) return null;
       const mine = ms.find(m => m.roster_id === myId);
       if (!mine || mine.matchup_id == null) continue;
-      const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== myId);
+      const opp = ms.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== myId);
       if (!opp) continue;
       const a = Number(mine.points) || 0, b = Number(opp.points) || 0;
       if (a === 0 && b === 0) continue;
@@ -34571,6 +34571,12 @@
     Object.values(window.sleeperLeagueData || {}).forEach(e => {
       if (!e || !e.league || !e.roster) return;
       const me = Number(e.roster.roster_id);
+      // A playoff week with no game for you -- a bye, or out of the
+      // bracket -- has nothing to watch. Read straight off this week's
+      // matchups, so it holds from the first paint.
+      const S = e.league.settings || {};
+      const start = Number(S.playoff_week_start) || 15;
+      if (Number(e.week) >= start && e.myMatchup && e.myMatchup.matchup_id == null) { out.add(e.league.name); return; }
       const o = window.ppTeamOdds ? window.ppTeamOdds(e, me) : null;
       if (o && o.playoff === 0) { out.add(e.league.name); return; }
       const hit = window.__deskBracketCache && window.__deskBracketCache[e.league.league_id];
@@ -34727,7 +34733,7 @@
       sbBbDrawsNow = SB_BB_DRAWS;
     }
     if (n < 2) return null;
-    const actualSig = sbMatchupSigma(myMatchup, all.find(m => m && m.matchup_id === myMatchup.matchup_id && m.roster_id !== myMatchup.roster_id) || null,
+    const actualSig = sbMatchupSigma(myMatchup, all.find(m => m && m.matchup_id != null && m.matchup_id === myMatchup.matchup_id && m.roster_id !== myMatchup.roster_id) || null,
       projMap, entry.league, espnGameData, week);
     return { earned: earned / n, actual: sbWinPctExact(myProj - oppProj, actualSig) / 100 };
   }
@@ -36909,7 +36915,7 @@
       if (!Array.isArray(ms) || !ms.length) return null;
       const mine = ms.find(m => m.roster_id === rosterId);
       if (!mine || mine.matchup_id == null) return null;
-      const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== rosterId);
+      const opp = ms.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== rosterId);
       if (!opp) return null;
       const a = Number(mine.points) || 0, b = Number(opp.points) || 0;
       return { result: a > b ? 'W' : (a < b ? 'L' : 'T'), for: a, against: b };
@@ -39586,7 +39592,7 @@
         const all = entry.allMatchups || [];
         const mine = all.find(m => m.roster_id === entry.roster.roster_id);
         const opp = mine && mine.matchup_id != null
-          ? all.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== mine.roster_id)
+          ? all.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== mine.roster_id)
           : null;
         return {
           entry, swing: o.ifWin - o.ifLoss, ifWin: o.ifWin, ifLoss: o.ifLoss,
@@ -39850,7 +39856,7 @@
       const all = entry.allMatchups || [];
       const mine = all.find(m => m.roster_id === team.id);
       const opp = mine && mine.matchup_id != null
-        ? all.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== team.id)
+        ? all.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== team.id)
         : null;
       // Labelled, because "WIN 99%" beside "LOSE 97%" reads as the odds of
       // winning the game, which is not what either number is.
@@ -42702,7 +42708,7 @@
         const ms = await sleeperGetWeekMatchups(e.league.league_id, week).catch(() => []);
         const me = e.roster.roster_id, mine = ms.find(m => m.roster_id === me);
         if (!mine || mine.matchup_id == null) return;
-        const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
+        const opp = ms.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== me);
         const pts = Number(mine.points) || 0, op = opp ? Number(opp.points) || 0 : null;
         if (!pts && !op) return;
         const all = ms.map(m => Number(m.points) || 0).filter(x => x > 0);
@@ -42806,7 +42812,7 @@
           const ms = await sleeperGetWeekMatchups(e.league.league_id, wk).catch(() => []);
           const me = e.roster.roster_id, mine = ms.find(m => m.roster_id === me);
           if (!mine || mine.matchup_id == null) continue;
-          const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
+          const opp = ms.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== me);
           const pts = Number(mine.points) || 0, op = opp ? Number(opp.points) || 0 : 0;
           if (!pts && !op) continue;
           if (pts > op) w++; else if (pts < op) l++; else t++;
@@ -43131,7 +43137,7 @@
         const ms = byWeek[wk] || [];
         const mine = ms.find(m => m.roster_id === me);
         if (!mine || mine.matchup_id == null) continue;
-        const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
+        const opp = ms.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== me);
         const pts = Number(mine.points) || 0;
         if (!pts) continue;
         const pp = mine.players_points || {};
@@ -43263,7 +43269,7 @@
           (ms || []).forEach(m => { pfBy[m.roster_id] = (pfBy[m.roster_id] || 0) + (Number(m.points) || 0); });
           const mine = (ms || []).find(m => m.roster_id === me);
           if (!mine || mine.matchup_id == null) continue;
-          const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
+          const opp = ms.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== me);
           const pts = Number(mine.points) || 0, op = opp ? Number(opp.points) || 0 : null;
           if (!pts && !op) continue;
           L.pf += pts; L.opt += Math.max(pts, optimal(e, mine, dict));
