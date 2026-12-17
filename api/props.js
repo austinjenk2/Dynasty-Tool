@@ -225,23 +225,34 @@ async function pullGames(key, events) {
   const base = `https://api.the-odds-api.com/v4/sports/${SPORT}`;
   let remaining = null;
   const games = [];
-  // In parallel: one at a time, a full slate ran past the function's time
-  // limit and was cut off before anything was saved.
-  await Promise.all(events.map(async (ev) => {
-    const r = await fetch(`${base}/events/${ev.id}/odds?apiKey=${encodeURIComponent(key)}&regions=us&oddsFormat=american&markets=${MARKETS.join(',')}`);
-    remaining = r.headers.get('x-requests-remaining') ?? remaining;
-    if (r.status === 401 || r.status === 429) {
-      const e = new Error(r.status === 401 ? 'Odds API key rejected or out of credits' : 'Odds API rate limit');
-      e.status = r.status;
-      throw e;
+  // A few at a time: one at a time ran past the function's time limit,
+  // and the whole slate at once can trip the API's rate limit, which used
+  // to throw away every game. A rate-limited game is retried with a short
+  // back-off; whatever comes back is saved.
+  const one = async (ev) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await fetch(`${base}/events/${ev.id}/odds?apiKey=${encodeURIComponent(key)}&regions=us&oddsFormat=american&markets=${MARKETS.join(',')}`);
+      remaining = r.headers.get('x-requests-remaining') ?? remaining;
+      if (r.status === 401) {
+        const e = new Error('Odds API key rejected or out of credits');
+        e.status = 401;
+        throw e;
+      }
+      if (r.status === 429) { console.log('props: event', ev.id, 'rate limited, retry', attempt + 1); await new Promise(res => setTimeout(res, 1500 * (attempt + 1))); continue; }
+      if (!r.ok) { console.log('props: event', ev.id, 'HTTP', r.status); return; }
+      const data = await r.json();
+      games.push({
+        id: ev.id, kickoff: ev.commence_time,
+        home: TEAM_ABBR[ev.home_team] || ev.home_team, away: TEAM_ABBR[ev.away_team] || ev.away_team,
+        players: collectEvent(data),
+      });
+      return;
     }
-    if (!r.ok) { console.log('props: event', ev.id, 'HTTP', r.status); return; }
-    const data = await r.json();
-    games.push({
-      id: ev.id, kickoff: ev.commence_time,
-      home: TEAM_ABBR[ev.home_team] || ev.home_team, away: TEAM_ABBR[ev.away_team] || ev.away_team,
-      players: collectEvent(data),
-    });
+    console.log('props: event', ev.id, 'gave up after rate limits');
+  };
+  const queue = events.slice();
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (queue.length) await one(queue.shift());
   }));
   return { games, remaining };
 }
@@ -266,6 +277,7 @@ async function fullPull(key, store, state) {
   ]);
   if (idx) games.forEach(g => { g.injuries = injuriesFor(g, idx); });
   console.log('props: pulled', games.length, 'of', events.length, 'games; credits left', remaining);
+  if (!games.length) throw new Error('No games came back from the Odds API');
   await store.save({ season: state.season, week: state.week, kind: 'full', credits_remaining: remaining, games });
   return { pulled: games.length, credits_remaining: remaining };
 }
