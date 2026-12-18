@@ -19671,15 +19671,32 @@
       try { return new Set(JSON.parse(localStorage.getItem(RG_BLACKLIST_KEY) || '[]')); }
       catch (e) { return new Set(); }
     }
+    // Same default as The Slate: a league with no game for you this week
+    // (out of the race, a playoff bye, out of the playoffs) is left out
+    // until you tick it back on. Only your own unchecks are stored as the
+    // blacklist; leagues you ticked back on are remembered separately.
+    const RG_FORCE_IN_KEY = 'deskSweatsForceIn_v1';
+    const rgAuto = () => (window.sbAutoHidden ? window.sbAutoHidden() : new Set());
+    function rgForceIn() { try { return new Set(JSON.parse(localStorage.getItem(RG_FORCE_IN_KEY) || '[]')); } catch (e) { return new Set(); } }
     function saveRgBlacklist() {
-      try { localStorage.setItem(RG_BLACKLIST_KEY, JSON.stringify(Array.from(rgBlacklist))); }
-      catch (e) {}
+      const auto = rgAuto();
+      try {
+        localStorage.setItem(RG_BLACKLIST_KEY, JSON.stringify(Array.from(rgBlacklist).filter(n => !auto.has(n))));
+        localStorage.setItem(RG_FORCE_IN_KEY, JSON.stringify([...auto].filter(n => !rgBlacklist.has(n))));
+      } catch (e) {}
+    }
+    function rgApplyDefaults() {
+      const manual = loadRgBlacklist(), force = rgForceIn();
+      rgBlacklist.clear();
+      manual.forEach(n => rgBlacklist.add(n));
+      rgAuto().forEach(n => { if (!force.has(n)) rgBlacklist.add(n); });
     }
 
     // Persisted so a league you excluded stays excluded across syncs --
     // renderRealRootingGuide() rebuilds these chips on every 60s poll, and
     // used to always reset them all back to included.
     const rgBlacklist = loadRgBlacklist();
+    rgApplyDefaults();
     // Exposed so the Dashboard's Weekly Schedule can compute a future
     // week's exposure preview with the same excluded leagues the Rooting
     // Guide itself is using, instead of guessing at "everything included".
@@ -20279,6 +20296,7 @@
       // pruning against whatever was loaded at that moment forgot those
       // unchecks and they came back checked. A stale name costs nothing;
       // the count below only counts leagues on the list.
+      rgApplyDefaults();
       deskChecklistSync(rgChipsEl, rgLeagueNames, rgBlacklist);
       updateCount();
       recomputeRootingGuide();
@@ -21679,13 +21697,19 @@
           // value). null lets the assembly below fall back to the last
           // known-good rosters for that league instead of wiping them out.
           Promise.all(leagues.map(lg => sleeperFetch(`/league/${lg.league_id}/rosters`).catch(() => null))),
-          light
-            ? Promise.resolve(leagues.map(lg => reuse(lg, e => e.allMatchups, [])))
-            : Promise.all(leagues.map(lg => sleeperFetch(`/league/${lg.league_id}/matchups/${week}`)
+          // An idle sync reuses this week's matchups only when it has them;
+          // a league with none for this week (a fresh week, or a snapshot
+          // from last week) is fetched, or its card sits on "No matchup
+          // yet" until the next full sync.
+          Promise.all(leagues.map(lg => {
+            const prev = (window.sleeperLeagueData || {})[lg.league_id];
+            if (light && prev && prev.week === week && Array.isArray(prev.allMatchups) && prev.allMatchups.length) return prev.allMatchups;
+            return sleeperFetch(`/league/${lg.league_id}/matchups/${week}`)
               // One retry: a single dropped request should not blank a league.
               .catch(() => new Promise(r => setTimeout(r, 1500)).then(() => sleeperFetch(`/league/${lg.league_id}/matchups/${week}`)))
               .then(d => window.deskApplyPlayoffPairing ? window.deskApplyPlayoffPairing(lg.league_id, week, d, { league: lg }) : d)
-              .catch(() => null))),
+              .catch(() => null);
+          })),
           light
             ? Promise.resolve(leagues.map(lg => reuse(lg, e => e.users, [])))
             : Promise.all(leagues.map(lg => sleeperFetch(`/league/${lg.league_id}/users`).catch(() => []))),
@@ -34596,6 +34620,7 @@
     sbSaveTankList(new Set([...set].filter(n => !auto.has(n))));
   }
   window.sbSlateHidden = sbSlateHidden;
+  window.sbAutoHidden = sbAutoHidden;
 
   // ---- League checklists (Tanking Teams / Irrelevant Leagues) ---------
   // Both of these lists sit on pages that redraw every sync and every
