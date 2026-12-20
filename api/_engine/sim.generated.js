@@ -1537,6 +1537,16 @@ export function createSimEngine(host) {
       for (let w = 1; w <= regularWeeks; w++) {
         weeks.push(await sleeperGetWeekMatchups(leagueId, w).catch(() => []));
       }
+      // The playoff weeks played so far, the one under way included. The
+      // bracket below used to price every round off pregame projections
+      // even once the round was being played or already over, so a team
+      // losing its semifinal at halftime kept its pregame title odds.
+      const poWeeks = {};
+      if (Number(entry.week) >= playoffStart) {
+        for (let w = playoffStart; w <= Number(entry.week); w++) {
+          poWeeks[w] = await sleeperGetWeekMatchups(leagueId, w).catch(() => []);
+        }
+      }
   
       // A week counts as played once it is OVER -- not once somebody in it
       // has scored.
@@ -2220,7 +2230,7 @@ export function createSimEngine(host) {
           };
         }).filter(w => w.pairs.length),
         seed: 'season|' + leagueId + '|' + league.season + '|' + (entry.week || 0),
-        liveWeek, liveMean: null, liveSd: null,
+        liveWeek, liveMean: null, liveSd: null, poRound: {},
         starterCount: ((league.roster_positions || []).filter(x => !/^(BN|IR|TAXI|TX)$/.test(x)).length) || 9,
       };
       // The week being played, once it has started: each team's score is
@@ -2228,6 +2238,32 @@ export function createSimEngine(host) {
       // what its unfinished starters project -- with the spread only of what
       // is left to play. Before, the week stayed on pregame projections until
       // its last game ended, so a Monday night lead never moved the odds.
+      // Each playoff round played or under way: a finished round is its
+      // real result, a live one its live projected finish with the spread of
+      // what is left to play -- the same reading the Slate's win % uses.
+      if ((Number(league.settings && league.settings.playoff_round_type) || 0) !== 2) {
+        const espnPo = window.__gcEspnGameData || null;
+        Object.keys(poWeeks).forEach(k => {
+          const wk = Number(k), ms = poWeeks[wk];
+          if (!Array.isArray(ms) || !ms.length) return;
+          const done = wk < liveWeek || (wk === liveWeek && liveWeekFinal);
+          const started = ms.some(m => ppMatchupPoints(league, m) > 0);
+          if (!done && !started) return;
+          const mOf = (id) => ms.find(x => x.roster_id === id && x.matchup_id != null);
+          const mean = model.map(m => {
+            const mm = mOf(m.id);
+            if (!mm) return null;
+            if (done) return ppMatchupPoints(league, mm);
+            try { const v = sbMatchupProjectedTotal(mm, null, league, espnPo, wk); return Number.isFinite(v) && v > 0 ? v : null; } catch (e) { return null; }
+          });
+          const sd = model.map(m => {
+            const mm = mOf(m.id);
+            if (!mm || done) return 0;
+            try { const v = sbStartersRemainingVar(mm, null, league, espnPo, wk); return Number.isFinite(v) && v > 0 ? Math.sqrt(v) : 0; } catch (e) { return 0; }
+          });
+          if (mean.some(v => v != null)) ctx.poRound[wk - playoffStart] = { done, mean, sd };
+        });
+      }
       if (liveWeek && !liveWeekFinal) {
         const ms = weeks[liveWeek - 1];
         if (Array.isArray(ms) && ms.some(m => (ppMatchupPoints(league, m)) > 0)) {
@@ -2509,6 +2545,14 @@ export function createSimEngine(host) {
       // lineup of N starters projecting T in all spreads about T / sqrt(N).
       const nStart = Math.max(1, ctx.starterCount || 9);
       const ppPlayoffWin = (rr, ia, ib) => {
+        const pr = ctx.poRound && ctx.poRound[rr];
+        if (pr && pr.mean[ia] != null && pr.mean[ib] != null) {
+          const d = pr.mean[ia] - pr.mean[ib];
+          if (pr.done) return d > 0 ? 1 : d < 0 ? 0 : 0.5;
+          const s = Math.sqrt(pr.sd[ia] * pr.sd[ia] + pr.sd[ib] * pr.sd[ib]);
+          if (!(s > 0)) return d > 0 ? 1 : d < 0 ? 0 : 0.5;
+          return Math.min(0.999, Math.max(0.001, sbNormalCdf(d / s)));
+        }
         const ri = Math.min(rr, PP_MAX_ROUNDS - 1), str = roundStr[ri], vr = roundVar[ri];
         // The Desk's weekly spread off both projected lineups where it can be
         // had; otherwise the same thing estimated from the totals.
