@@ -123,7 +123,10 @@ export function createSimEngine(host) {
     }
   
   function sbEffectivePoints(id, pointsMap, projMap, league, espnGameData, week) {
-      const recorded = pointsMap ? pointsMap[id] : null;
+      // The same live score the card shows: Sleeper's, or the play-by-play's
+      // when that is ahead. Reading Sleeper's alone left the win % a minute
+      // or two behind the points sitting right above it.
+      const recorded = pointsMap ? sbLivePointsFor(id, league, pointsMap[id], week) : null;
       const rawProj = sbProjectionFor(id, projMap, league);
       if (espnGameData && week != null && league) {
         const dict = window.__sleeperPlayerDict;
