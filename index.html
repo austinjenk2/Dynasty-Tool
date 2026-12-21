@@ -16763,7 +16763,10 @@
   // Without that context (a past/future week, or before it's fetched)
   // this falls back to the old recorded-else-projection behavior.
   function sbEffectivePoints(id, pointsMap, projMap, league, espnGameData, week) {
-    const recorded = pointsMap ? pointsMap[id] : null;
+    // The same live score the card shows: Sleeper's, or the play-by-play's
+    // when that is ahead. Reading Sleeper's alone left the win % a minute
+    // or two behind the points sitting right above it.
+    const recorded = pointsMap ? sbLivePointsFor(id, league, pointsMap[id], week) : null;
     const rawProj = sbProjectionFor(id, projMap, league);
     if (espnGameData && week != null && league) {
       const dict = window.__sleeperPlayerDict;
@@ -31001,7 +31004,7 @@
       const tag = is2pt ? ', 2PT' : (isTd ? ', TD' : '');
       return [
         { name: m[2], desc: `${yards}-yd catch${tag}`,
-          stats: { rec: 1, rec_yd: yards, rec_td: isTd && !is2pt ? 1 : 0, rec_2pt: is2pt ? 1 : 0 } },
+          stats: { rec: 1, rec_tgt: 1, rec_yd: yards, rec_td: isTd && !is2pt ? 1 : 0, rec_2pt: is2pt ? 1 : 0 } },
         { name: m[1], desc: `${yards}-yd pass${tag}`,
           stats: { pass_att: 1, pass_cmp: 1, pass_yd: yards, pass_td: isTd && !is2pt ? 1 : 0, pass_2pt: is2pt ? 1 : 0 } },
       ].concat(fumbleEvent());
@@ -31822,7 +31825,7 @@
       groups.push(bits.join(' · '));
     }
     if (s.rec || s.rec_tgt) {
-      const bits = [`${s.rec || 0}/${s.rec_tgt || s.rec || 0} tgt`, `${Math.round(s.rec_yd || 0)} rec yd`];
+      const bits = [`${s.rec || 0}/${Math.max(s.rec_tgt || 0, s.rec || 0)} tgt`, `${Math.round(s.rec_yd || 0)} rec yd`];
       if (s.rec_td) bits.push(`${s.rec_td} rec TD`);
       groups.push(bits.join(' · '));
     }
