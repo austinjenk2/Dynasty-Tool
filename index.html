@@ -42782,6 +42782,24 @@
       return { opp, playoff: [pw, pl], bye: bw != null ? [bw, bl] : null, swing: (pw - pl) + (bw != null ? (bw - bl) / 2 : 0) };
     }
 
+    // Your title-side game in a playoff week, from Sleeper's winners
+    // bracket: { opp } or null when you have a bye or are out.
+    async function rcBracketGame(e, wk, me) {
+      const S = e.league.settings || {};
+      const offs = Number(wk) - (Number(S.playoff_week_start) || 15);
+      const type = Number(S.playoff_round_type) || 0;
+      const round = type === 2 ? Math.floor(offs / 2) + 1 : offs + 1;
+      const id = e.league.league_id;
+      window.__deskBracketCache = window.__deskBracketCache || {};
+      const hit = window.__deskBracketCache[id];
+      let br = hit && Array.isArray(hit.v) ? hit.v : null;
+      if (!br) br = await (hit && hit.p ? hit.p : window.sleeperFetch(`/league/${id}/winners_bracket`)).catch(() => null);
+      if (!Array.isArray(br)) return null;
+      const g = br.find(m => m && m.r === round && !(m.p > 1) && (Number(m.t1) === Number(me) || Number(m.t2) === Number(me)));
+      if (!g || typeof g.t1 !== 'number' || typeof g.t2 !== 'number') return null;
+      return { opp: Number(g.t1) === Number(me) ? g.t2 : g.t1 };
+    }
+
     async function render() {
       const my = ++token;
       const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster);
@@ -42789,7 +42807,7 @@
       snapshot();
       const live = Number(window.__sleeperLiveWeek) || Number(entries[0].week) || 1;
       const lastReg = Math.max(...entries.map(e => ((e.league.settings && e.league.settings.playoff_week_start) || 15) - 1));
-      if (week == null) week = Math.max(1, Math.min(live - 1, lastReg));
+      if (week == null) week = Math.max(1, Math.min(live - 1, lastReg + 3));
       const season = entries[0].league.season;
       const dict = window.sleeperGetPlayerDict ? await window.sleeperGetPlayerDict().catch(() => ({})) : {};
       const projMap = window.sleeperGetWeekProjections ? await window.sleeperGetWeekProjections(season, week).catch(() => null) : null;
@@ -42804,12 +42822,20 @@
         if (proj != null) { o.proj += proj; o.nProj++; o.over = (o.over || 0) + (pts - proj); }
       };
       await Promise.all(entries.map(async (e) => {
-        const pws = ((e.league.settings && e.league.settings.playoff_week_start) || 15);
-        if (week >= pws) return;
+        const S0 = e.league.settings || {};
+        const pws = Number(S0.playoff_week_start) || 15;
         const ms = await sleeperGetWeekMatchups(e.league.league_id, week).catch(() => []);
         const me = e.roster.roster_id, mine = ms.find(m => m.roster_id === me);
         if (!mine || mine.matchup_id == null) return;
-        const opp = ms.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== me);
+        let opp = ms.find(m => m.matchup_id != null && m.matchup_id === mine.matchup_id && m.roster_id !== me);
+        // Playoff weeks count only a game you play on the title side of the
+        // bracket: a bye, an exit or a consolation game is left out.
+        const playoff = week >= pws;
+        if (playoff) {
+          const g = await rcBracketGame(e, week, me);
+          if (!g) return;
+          opp = ms.find(m => m.roster_id === g.opp) || opp;
+        }
         const pts = Number(mine.points) || 0, op = opp ? Number(opp.points) || 0 : null;
         if (!pts && !op) return;
         const all = ms.map(m => Number(m.points) || 0).filter(x => x > 0);
@@ -42858,7 +42884,7 @@
           });
         }
         const topOf = (m) => { const q = m && m.players_points || {}; return (m && m.starters || []).filter(id => q[id] != null).sort((a, b) => q[b] - q[a])[0] || null; };
-        games.push({ e, pts, op, res, med, flipCall, opt: Math.max(opt, pts), benchStar, benchStarPts: benchStar ? Number(pp0[benchStar]) : 0,
+        games.push({ e, playoff, pts, op, res, med, flipCall, opt: Math.max(opt, pts), benchStar, benchStarPts: benchStar ? Number(pp0[benchStar]) : 0,
           rank: 1 + all.filter(x => x > pts).length, teams: all.length,
           decider: res === 'W' ? topOf(mine) : res === 'L' ? topOf(opp) : null, deciderPts: res === 'W' ? (pp0[topOf(mine)] || 0) : res === 'L' ? ((opp.players_points || {})[topOf(opp)] || 0) : 0, medWin: med != null ? (pts > med ? 'W' : pts < med ? 'L' : 'T') : null, apW: beat, apL: Math.max(0, lost), contending,
           opp: opp ? userOf(e, opp.roster_id) : null, hasMedian: !!(e.league.settings && e.league.settings.league_average_match) });
@@ -42973,7 +42999,7 @@
         if (s.bye && o.bye < 0.995 && s.bye[0] >= 0.995) watch.push(`<li>${lgAv(e)}<b>${esc(e.league.name)}</b>: beat ${who} and the <b class="cc-good">bye is yours</b></li>`);
         if (o.playoff > 0.005 && s.playoff[1] <= 0.005) watch.push(`<li>${lgAv(e)}<b>${esc(e.league.name)}</b>: lose to ${who} and you're <b class="cc-bad">out</b></li>`);
       });
-      window.__deskRecapSummary = { week, C, A, potw: potw ? { id: potw.id, name: pName(dict, potw.id), pts: potw.pts, leagues: potw.leagues.length } : null,
+      window.__deskRecapSummary = { week, playoff: games.length > 0 && games.every(g => g.playoff), C, A, potw: potw ? { id: potw.id, name: pName(dict, potw.id), pts: potw.pts, leagues: potw.leagues.length } : null,
         benchLost, flips: flips.length, close: close.length, lucky: C.lucky, unlucky: C.unlucky };
 
       // Season
@@ -43025,7 +43051,7 @@
         .map(e => `<li>${esc(e.league.name)} <span class="cc-dim">· week ${e.league.settings.trade_deadline}</span></li>`);
       const nxt = entries.map(e => ({ e, s: nextSwing(e) })).filter(x => x.s && x.s.swing >= 0.03).sort((a, b) => b.s.swing - a.s.swing).slice(0, 8);
 
-      const weeks = []; for (let w = 1; w <= lastReg; w++) weeks.push(w);
+      const weeks = []; for (let w = 1; w <= Math.max(1, Math.min(live - 1, lastReg + 3)); w++) weeks.push(w);
       const r1 = (x) => Number.isFinite(x) ? x : 0;
       box.innerHTML = `
         <section class="cc-league rc-wrap">
@@ -43157,7 +43183,7 @@
       if (!entries.length || wk < 1 || Number(localStorage.getItem(SEEN) || 0) >= wk || document.getElementById('rcPop')) return;
       const lastReg = Math.max(...entries.map(e => ((e.league.settings && e.league.settings.playoff_week_start) || 15) - 1));
       if (wk > lastReg + 3) return;
-      week = Math.min(wk, lastReg);
+      week = wk;
       await render();
       const sum = window.__deskRecapSummary;
       if (!sum || !sum.A || !sum.A.n) return;
@@ -43168,7 +43194,7 @@
         <div class="rc-pop-head ${good ? 'is-good' : bad ? 'is-bad' : ''}">
           <div class="rc-pop-k">Week ${sum.week} recap</div>
           <div class="rc-pop-big">${sum.C.w}-${sum.C.l}${sum.C.t ? '-' + sum.C.t : ''}</div>
-          <div class="rc-pop-sub">${good ? 'A winning week' : bad ? 'A rough week' : 'An even week'} in your contending leagues</div>
+          <div class="rc-pop-sub">${good ? 'A winning week' : bad ? 'A rough week' : 'An even week'} in your ${sum.playoff ? 'playoff games' : 'contending leagues'}</div>
         </div>
         <div class="rc-pop-body">
         ${sum.potw ? `<div class="rc-pop-star">${hs(sum.potw.id, 'rc-hs-xl')}<div><div class="rc-k">Player of the week</div><b>${esc(sum.potw.name)}</b><span>${sum.potw.pts.toFixed(1)} pts${sum.potw.leagues > 1 ? ' across ' + sum.potw.leagues + ' leagues' : ''}</span></div></div>` : ''}
