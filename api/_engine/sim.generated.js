@@ -694,7 +694,13 @@ export function createSimEngine(host) {
       // A skewed margin can put the mean and the likely result on different
       // sides of zero; there no spread reproduces it, so use the plain one.
       if (Math.abs(z) < 0.02 || Math.sign(z) !== Math.sign(margin)) return Math.max(SB_SIGMA_FLOOR, sdMargin);
-      return Math.max(0.01, margin / z);
+      // Backed out of a close margin and a lopsided simulated chance, the
+      // spread can come out at a couple of points -- and then one catch
+      // reads as moving the game 40 points of win %, which priced a single
+      // play in a $35 best ball league above a 50-50 game in a bigger one.
+      // Keep it near the simulated spread of the margin itself.
+      const plain = Math.max(SB_SIGMA_FLOOR, sdMargin);
+      return Math.min(1.5 * plain, Math.max(0.7 * plain, margin / z));
     }
   
   function sbStartersRemainingVarRaw(matchup, projMap, league, espnGameData, week) {
