@@ -223,7 +223,7 @@ const OUT = /^(Out|Doubtful|IR|PUP|Sus|NA)$/i;
 // ---- The Odds API ---------------------------------------------------------
 async function pullGames(key, events) {
   const base = `https://api.the-odds-api.com/v4/sports/${SPORT}`;
-  let remaining = null;
+  let remaining = null, out = false;
   const games = [];
   // A few at a time: one at a time ran past the function's time limit,
   // and the whole slate at once can trip the API's rate limit, which used
@@ -233,11 +233,9 @@ async function pullGames(key, events) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const r = await fetch(`${base}/events/${ev.id}/odds?apiKey=${encodeURIComponent(key)}&regions=us&oddsFormat=american&markets=${MARKETS.join(',')}`);
       remaining = r.headers.get('x-requests-remaining') ?? remaining;
-      if (r.status === 401) {
-        const e = new Error('Odds API key rejected or out of credits');
-        e.status = 401;
-        throw e;
-      }
+      // Out of credits (or a bad key): stop asking, but keep the games
+      // that already came back rather than throwing them all away.
+      if (r.status === 401 || r.status === 402) { console.log('props: out of credits or key rejected, stopping'); out = true; return; }
       if (r.status === 429) { console.log('props: event', ev.id, 'rate limited, retry', attempt + 1); await new Promise(res => setTimeout(res, 1500 * (attempt + 1))); continue; }
       if (!r.ok) { console.log('props: event', ev.id, 'HTTP', r.status); return; }
       const data = await r.json();
@@ -250,11 +248,12 @@ async function pullGames(key, events) {
     }
     console.log('props: event', ev.id, 'gave up after rate limits');
   };
-  const queue = events.slice();
+  // Soonest kickoff first, so a short credit balance covers the next games.
+  const queue = events.slice().sort((a, b) => Date.parse(a.commence_time) - Date.parse(b.commence_time));
   await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
-    while (queue.length) await one(queue.shift());
+    while (queue.length && !out) await one(queue.shift());
   }));
-  return { games, remaining };
+  return { games, remaining, out };
 }
 async function weekEvents(key) {
   // The event list is free; it is the per-game odds that cost credits.
@@ -277,7 +276,7 @@ async function fullPull(key, store, state) {
   ]);
   if (idx) games.forEach(g => { g.injuries = injuriesFor(g, idx); });
   console.log('props: pulled', games.length, 'of', events.length, 'games; credits left', remaining);
-  if (!games.length) throw new Error('No games came back from the Odds API');
+  if (!games.length) throw new Error(remaining != null && Number(remaining) <= 0 ? 'Odds API is out of credits for the month' : 'No games came back from the Odds API');
   await store.save({ season: state.season, week: state.week, kind: 'full', credits_remaining: remaining, games });
   return { pulled: games.length, credits_remaining: remaining };
 }
