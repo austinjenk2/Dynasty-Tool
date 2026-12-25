@@ -17770,6 +17770,7 @@
     const totals = new Float64Array(draws);
     const vals = new Float64Array(pool.length);
     const used = new Uint8Array(pool.length);
+    const inLineup = new Uint32Array(pool.length);
     let sum = 0;
     for (let d = 0; d < draws; d++) {
       for (let i = 0; i < pool.length; i++) {
@@ -17798,9 +17799,15 @@
         }
         if (best >= 0) { used[best] = 1; t += bestV; }
       }
+      for (let i = 0; i < pool.length; i++) if (used[i]) inLineup[i]++;
       totals[d] = t; sum += t;
     }
-    const out = { mean: sum / draws, totals, live: random.length > 0 };
+    // How often each player finished in the best lineup: in best ball his
+    // points only count when he does, so a point from a deep reserve is
+    // worth a fraction of one from a lock.
+    const share = {};
+    pool.forEach((x, i) => { share[x.id] = inLineup[i] / draws; });
+    const out = { mean: sum / draws, totals, live: random.length > 0, share };
     if (sbBestBallSimCache.size > 300) sbBestBallSimCache.clear();
     sbBestBallSimCache.set(key, out);
     return out;
@@ -17872,6 +17879,27 @@
     const plain = Math.max(SB_SIGMA_FLOOR, sdMargin);
     return Math.min(1.5 * plain, Math.max(0.7 * plain, margin / z));
   }
+  // A best ball game as (margin, sigma) for pricing a play: the real spread
+  // of the simulated margin, and the margin that gives exactly the
+  // simulated chance on it. Backing a spread out of the projected margin
+  // instead made a close-on-paper game look razor-thin.
+  function sbBestBallPlayState(myMatchup, oppMatchup, league, espnGameData, week) {
+    const st = sbBestBallMatchupStats(myMatchup, oppMatchup, null, league, espnGameData, week);
+    if (!st) return null;
+    const sd = Math.max(SB_SIGMA_FLOOR, st.sdMargin);
+    const pr = Math.min(1 - 1 / (2 * st.draws), Math.max(1 / (2 * st.draws), st.winShare));
+    return { margin: sbNormalInv(pr) * sd, sigma: sd };
+  }
+  // Share of a player's points that count in best ball (1 elsewhere).
+  function sbBestBallShare(playerId, matchup, league, espnGameData, week) {
+    if (!(league && league.settings && league.settings.best_ball) || !matchup) return 1;
+    try {
+      const sim = sbBestBallSimulate(matchup, league, null, espnGameData, week);
+      const v = sim && sim.share ? sim.share[playerId] : null;
+      return v == null ? 1 : v;
+    } catch (e) { return 1; }
+  }
+  window.sbBestBallShare = sbBestBallShare;
 
   // Variance still to come from one side's starters. A player who has
   // finished contributes nothing: his points are on the board and can no
@@ -32170,6 +32198,10 @@
         margin: (Number.isFinite(myProj) && Number.isFinite(oppProj)) ? myProj - oppProj : 0,
         sigma: sbMatchupSigma(entry.myMatchup, entry.oppMatchup, null, entry.league, espnGameData, week),
       };
+      if (entry.league.settings && entry.league.settings.best_ball && !sbSlateAllFinal(espnGameData)) {
+        const bb = sbBestBallPlayState(entry.myMatchup, entry.oppMatchup, entry.league, espnGameData, week);
+        if (bb) state = bb;
+      }
     } catch (err) { /* a league we cannot price contributes nothing */ }
     cache.byLeague[id] = state;
     return state;
@@ -32865,7 +32897,9 @@
           if (a != null && b != null) d = sbSwingFor(row.state, pts, row.onMySide) / 100 * (a - b);
         } else if (!row.other) {
           const ms = deskMoneyStake(lid);
-          if (ms) d = sbSwingFor(row.state, pts, row.onMySide) / 100 * ms.stake;
+          const bbShare = sbBestBallShare(pl.id, row.onMySide ? e.myMatchup : e.oppMatchup, e.league, espn, week);
+          const st = (e.league.settings && e.league.settings.best_ball) ? (sbLiveStateFor(e, espn, week) || row.state) : row.state;
+          if (ms) d = sbSwingFor(st, pts * bbShare, row.onMySide) / 100 * ms.stake;
           // Your own player's points also move a points race for a bye.
           const sk = row.onMySide && deskStakesOn() ? deskStakesFor(e, espn, week) : null;
           if (sk && sk.rival) {

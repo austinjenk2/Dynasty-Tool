@@ -611,6 +611,7 @@ export function createSimEngine(host) {
       const totals = new Float64Array(draws);
       const vals = new Float64Array(pool.length);
       const used = new Uint8Array(pool.length);
+      const inLineup = new Uint32Array(pool.length);
       let sum = 0;
       for (let d = 0; d < draws; d++) {
         for (let i = 0; i < pool.length; i++) {
@@ -639,9 +640,15 @@ export function createSimEngine(host) {
           }
           if (best >= 0) { used[best] = 1; t += bestV; }
         }
+        for (let i = 0; i < pool.length; i++) if (used[i]) inLineup[i]++;
         totals[d] = t; sum += t;
       }
-      const out = { mean: sum / draws, totals, live: random.length > 0 };
+      // How often each player finished in the best lineup: in best ball his
+      // points only count when he does, so a point from a deep reserve is
+      // worth a fraction of one from a lock.
+      const share = {};
+      pool.forEach((x, i) => { share[x.id] = inLineup[i] / draws; });
+      const out = { mean: sum / draws, totals, live: random.length > 0, share };
       if (sbBestBallSimCache.size > 300) sbBestBallSimCache.clear();
       sbBestBallSimCache.set(key, out);
       return out;
