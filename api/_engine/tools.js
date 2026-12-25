@@ -249,6 +249,46 @@ export const TOOLS = {
       return Object.assign({ league: e.league.name, you: oddsRow(e, o, e.roster.roster_id) }, weekView(e, o));
     },
   },
+  matchup: {
+    description: "The user's current matchup in one league, regular season or playoffs: both rosters with each player's projection for this week (Desk Projection, Vegas-adjusted where lines exist), points scored so far, who is in the lineup, injury status, and the win chance the site shows. In best ball, also how often each player makes the best lineup in the simulation.",
+    input: { username: 'string', league: 'string' },
+    async run(desk, { username, league }) {
+      const { entries, season, week } = await desk.leagues(username);
+      const e = needLeague(entries, league), L = e.league, me = e.roster.roster_id;
+      const dict = await desk.players();
+      const ms = await desk.engine.sleeperGetWeekMatchups(L.league_id, week).catch(() => []);
+      const mine = (ms || []).find(m => m.roster_id === me);
+      if (!mine || mine.matchup_id == null) return { league: L.name, week, note: 'No game for you this week (a bye, or out of the bracket).' };
+      const opp = ms.find(m => m.matchup_id === mine.matchup_id && m.roster_id !== me);
+      const projMap = await desk.window.sleeperGetWeekProjections(season, week).catch(() => null);
+      const bb = !!(L.settings && L.settings.best_ball);
+      const side = (m) => {
+        if (!m) return null;
+        const pp = m.players_points || {}, starters = new Set(m.starters || []);
+        let sim = null;
+        if (bb) { try { sim = desk.engine.sbBestBallSimulate ? desk.engine.sbBestBallSimulate(m, L, projMap, null, week) : null; } catch (x) { sim = null; } }
+        const players = (m.players || []).filter(id => id && id !== '0' && dict[id]).map(id => {
+          const p = dict[id];
+          let proj = null;
+          try { proj = desk.engine.sbProjectionFor(id, projMap, L); } catch (x) { proj = null; }
+          const r = { name: [p.first_name, p.last_name].join(' '), pos: p.position, nfl: p.team || null,
+            proj: proj == null ? null : Math.round(Number(proj) * 10) / 10,
+            scored: pp[id] != null ? Math.round(Number(pp[id]) * 10) / 10 : null,
+            status: p.injury_status || null };
+          if (bb) r.in_best_lineup_pct = sim && sim.share && sim.share[id] != null ? Math.round(sim.share[id] * 100) : null;
+          else r.starter = starters.has(id);
+          return r;
+        }).sort((a, b) => (b.proj || 0) - (a.proj || 0));
+        return { team: teamName(e, m.roster_id), manager: manager(e, m.roster_id), points_now: Math.round((desk.engine.ppMatchupPoints(L, m) || 0) * 10) / 10,
+          expected_finish: sim ? Math.round(sim.mean * 10) / 10 : null, players };
+      };
+      let win = null;
+      try { win = opp ? desk.engine.sbMatchupWinPct(mine, opp, L, projMap, null, week) : null; } catch (x) { win = null; }
+      return { league: L.name, week, best_ball: bb, playoffs: week >= (Number(L.settings && L.settings.playoff_week_start) || 15),
+        win_pct: win, you: side(mine), opponent: side(opp),
+        note: 'proj is this week in this league\'s scoring. Game state (who has finished) is not applied here, so a game under way is priced as if not started.' };
+    },
+  },
   biggest_games: {
     description: "Across all the user's leagues: which of their games this week matter most (largest swing in playoff odds between a win and a loss).",
     input: { username: 'string' },

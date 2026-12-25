@@ -3887,6 +3887,6 @@ export function createSimEngine(host) {
   return { buildIdeas, ppgFor, posture, teamName };
   })();
 
-  return { ppSimulateSeason, ppTeamOdds, sbOptimalLineupTotal, sbProjectionFor, sbMatchupWinPct, sbStartablePlayers, ppMatchupPoints, ppSimulateFutureYear, ppPickValueFuture, ppPicksOwnedBy, ppValueForPlayerId, deskRebuildingSet, PP_FORECAST_YEARS_OUT, ppMedianSeed, sbCustomScoreFor, SB_SLOT_ELIGIBLE, deskProps, fetchWeekProjections, getSeasonProjections, sleeperGetWeekMatchups,
+  return { ppSimulateSeason, ppTeamOdds, sbOptimalLineupTotal, sbProjectionFor, sbMatchupWinPct, sbBestBallSimulate, sbStartablePlayers, ppMatchupPoints, ppSimulateFutureYear, ppPickValueFuture, ppPicksOwnedBy, ppValueForPlayerId, deskRebuildingSet, PP_FORECAST_YEARS_OUT, ppMedianSeed, sbCustomScoreFor, SB_SLOT_ELIGIBLE, deskProps, fetchWeekProjections, getSeasonProjections, sleeperGetWeekMatchups,
     initTradeIdeas: __initTradeIdeas };
 }

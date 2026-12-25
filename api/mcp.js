@@ -62,6 +62,18 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Mcp-Session-Id, Mcp-Protocol-Version, Authorization');
   res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
   if (req.method === 'OPTIONS') { res.status(204).end(); return; }
+  // A plain GET can run one read-only tool too, for checking a tool from a
+  // browser: /api/mcp?tool=matchup&username=...&league=...
+  if (req.method === 'GET' && req.query && req.query.tool) {
+    const t = TOOLS[req.query.tool];
+    if (!t) { res.status(404).json({ error: 'No tool ' + req.query.tool }); return; }
+    try {
+      const args = {};
+      Object.keys(t.input || {}).forEach(k => { if (req.query[k] != null) args[k] = String(req.query[k]); });
+      res.status(200).json(await t.run(getDesk(), args));
+    } catch (err) { res.status(500).json({ error: err.message }); }
+    return;
+  }
   if (req.method === 'GET' && !(req.headers.accept || '').includes('text/event-stream')) {
     res.status(200).json({ name: 'The Desk MCP server', usage: 'Add this URL to your AI as a custom MCP connector.', tools: Object.keys(TOOLS) });
     return;

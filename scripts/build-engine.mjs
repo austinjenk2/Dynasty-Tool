@@ -14,7 +14,7 @@ import * as walk from 'acorn-walk';
 const ROOT = new URL('..', import.meta.url);
 const OUT = new URL('api/_engine/sim.generated.js', ROOT);
 const ROOTS = ['ppSimulateSeason', 'ppTeamOdds', 'sbOptimalLineupTotal', 'sbProjectionFor',
-  'sbMatchupWinPct', 'sbStartablePlayers', 'ppMatchupPoints',
+  'sbMatchupWinPct', 'sbBestBallSimulate', 'sbStartablePlayers', 'ppMatchupPoints',
   'ppSimulateFutureYear', 'ppPickValueFuture', 'ppPicksOwnedBy', 'ppValueForPlayerId', 'deskRebuildingSet',
   'PP_FORECAST_YEARS_OUT', 'ppMedianSeed', 'sbCustomScoreFor', 'SB_SLOT_ELIGIBLE', 'deskProps'];
 // Functions nested inside the page's Sleeper IIFE that the server also needs.
