@@ -17524,6 +17524,7 @@
   // might still happen", a little lower for a tight end and a quarterback
   // whose yardage floor already carries more of his range. Worth fitting
   // against real finishes in calibration/ rather than leaving as guesses.
+  const SB_BB_CV = { QB: 0.4, RB: 0.6, WR: 0.65, TE: 0.7, K: 0.5, DEF: 0.6, DST: 0.6, DEFAULT: 0.65 };
   const SB_BIGPLAY_SD = { QB: 4.0, RB: 4.0, WR: 4.5, TE: 3.5, DEFAULT: 3.5 };
 
   // With every starter done there is no football left to change the result,
@@ -17708,11 +17709,19 @@
       const scored = Number.isFinite(rec) ? rec : 0;
       const done = !!espnGameData && (sbGameFinishedForTeam(p.team, espnGameData) || sbCountAsInactive(p, espnGameData));
       if (done) return { id, pos: p.position, fixed: done ? (Number.isFinite(rec) ? rec : mu) : mu };
-      const k = SB_SIGMA_K[p.position] != null ? SB_SIGMA_K[p.position] : SB_SIGMA_K.DEFAULT;
+      // Spread of what he still has to score, at real weekly variation
+      // (a receiver's week swings about 65% of his projection, a QB's 40%).
+      // The old spread equalled the whole projection, with a 4-point floor
+      // even for a backup projected near zero; across a 30-man best ball
+      // roster those tails kept "winning" lineup slots and pushed the
+      // expected best lineup far above anything real (a 150 team read 200+).
+      // A big play is still possible, but for a player projected near zero
+      // it is about as likely as his projection says, so the floor shrinks
+      // with him.
+      const cv = SB_BB_CV[p.position] != null ? SB_BB_CV[p.position] : SB_BB_CV.DEFAULT;
       const big = SB_BIGPLAY_SD[p.position] != null ? SB_BIGPLAY_SD[p.position] : SB_BIGPLAY_SD.DEFAULT;
-      // Never narrower than "one big play might still happen": a player
-      // projected for half a point is not certain to score half a point.
-      const sd = Math.max(k * Math.max(0, mu - scored), big);
+      const rem = Math.max(0, mu - scored);
+      const sd = Math.max(cv * rem, Math.min(big, 0.5 + rem));
       return { id, pos: p.position, mu, sd, floor: Math.max(0, scored) };
     });
   }
