@@ -286,6 +286,8 @@ export const TOOLS = {
       try { win = opp ? desk.engine.sbMatchupWinPct(mine, opp, L, projMap, null, week) : null; } catch (x) { win = null; }
       return { league: L.name, week, best_ball: bb, playoffs: week >= (Number(L.settings && L.settings.playoff_week_start) || 15),
         win_pct: win, you: side(mine), opponent: side(opp),
+        sub_settings: Object.fromEntries(Object.entries(L.settings || {}).filter(([k]) => /sub|swap|lock|bench/i.test(k))),
+        raw_starters: { you: mine.starters, opponent: opp && opp.starters, opponent_points: opp && opp.points, opponent_starters_points: opp && opp.starters_points },
         note: 'proj is this week in this league\'s scoring. Game state (who has finished) is not applied here, so a game under way is priced as if not started.' };
     },
   },
