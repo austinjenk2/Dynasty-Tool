@@ -54,8 +54,13 @@ export function createDesk({ fetch: fetchImpl = globalThis.fetch } = {}) {
     if (Number(week) !== Number(window.__sleeperLiveWeek) || !map || !map.__statsMap) return map;
     let data = null;
     try { data = await readWeekProps(season, week); } catch (e) { data = null; }
-    if (!data || !data.games) return map;
     const dict = await players();
+    // Ruled out is zero whether or not his game has lines.
+    Object.keys(map.__statsMap).forEach(id => {
+      const p = dict && dict[id];
+      if (p && OUT.test(p.injury_status || '')) map.__statsMap[id] = Object.assign({}, ZERO);
+    });
+    if (!data || !data.games) return map;
     const props = engine.deskProps.match(data.games, dict || {});
     const stats = map.__statsMap;
     Object.keys(props).forEach(id => {

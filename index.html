@@ -16653,6 +16653,12 @@
   }
 
   function sbProjectionFor(id, projMap, league) {
+    // Ruled out is zero, whatever any line or projection still says.
+    // Only for the week being played: his status today says nothing about
+    // a past week he was healthy for.
+    { const pd = window.__sleeperPlayerDict, pl = pd && pd[id];
+      const wk = projMap && projMap.__week, live = Number(window.__sleeperLiveWeek) || 0;
+      if (pl && (wk == null || !live || Number(wk) === live) && /^(Out|IR|PUP|Sus|NA)$/i.test(pl.injury_status || '')) return 0; }
     {
       // A week-specific override (picked from a week dropdown) carries its
       // own stats map on projMap.__statsMap; otherwise fall back to the
@@ -19367,9 +19373,18 @@
         const live = isActual ? pfmPointsFor(id, stats, leagueId, fallbackPts) : Number(fallbackPts);
         if (live != null && !isNaN(live)) ptsEl.textContent = Number(live).toFixed(1);
       }
+      // Yards as whole numbers, catches and targets to a tenth, anything
+      // else that is fractional (a projected 0.52 TDs) to two places.
+      const pfmStatText = (k, v) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return v;
+        if (/_yd$|_yds$/.test(k)) return String(Math.round(n));
+        if (k === 'rec' || k === 'rec_tgt') return Number.isInteger(n) ? String(n) : n.toFixed(1);
+        return Number.isInteger(n) ? String(n) : n.toFixed(2);
+      };
       const rows = stats
         ? Object.keys(SB_STAT_LABELS).filter(k => stats[k] != null).map(k =>
-            `<div class="pfm-stat-row"><span class="pfm-stat-label">${SB_STAT_LABELS[k]}</span><span class="pfm-stat-value">${stats[k]}</span></div>`
+            `<div class="pfm-stat-row"><span class="pfm-stat-label">${SB_STAT_LABELS[k]}</span><span class="pfm-stat-value">${pfmStatText(k, stats[k])}</span></div>`
           ).join('')
         : '';
       statsEl.innerHTML =
@@ -41740,11 +41755,12 @@
     const dict = window.__sleeperPlayerDict || {};
     // Ruled out in Sleeper means zero, whatever the books still have up --
     // a market that has not caught up yet is not a reason to start him.
-    if (mode !== 'sleeper' && props) {
-      Object.keys(props).forEach(id => {
-        if (dict[id] && DESK_OUT.test(dict[id].injury_status || '')) live[id] = Object.assign({}, DESK_ZERO);
-      });
-    }
+    // Every player ruled out, lines or not, and in every mode: Sleeper's
+    // own projection sometimes still carries points for a player who has
+    // been ruled out.
+    Object.keys(live).forEach(id => {
+      if (dict[id] && DESK_OUT.test(dict[id].injury_status || '')) live[id] = Object.assign({}, DESK_ZERO);
+    });
     if (mode === 'sleeper' || !props) return;
     Object.keys(props).forEach(id => {
       const pos = dict[id] && dict[id].position;

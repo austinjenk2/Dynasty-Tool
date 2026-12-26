@@ -35,6 +35,12 @@ export function createSimEngine(host) {
     };
   
   function sbProjectionFor(id, projMap, league) {
+      // Ruled out is zero, whatever any line or projection still says.
+      // Only for the week being played: his status today says nothing about
+      // a past week he was healthy for.
+      { const pd = window.__sleeperPlayerDict, pl = pd && pd[id];
+        const wk = projMap && projMap.__week, live = Number(window.__sleeperLiveWeek) || 0;
+        if (pl && (wk == null || !live || Number(wk) === live) && /^(Out|IR|PUP|Sus|NA)$/i.test(pl.injury_status || '')) return 0; }
       {
         // A week-specific override (picked from a week dropdown) carries its
         // own stats map on projMap.__statsMap; otherwise fall back to the
@@ -3887,6 +3893,6 @@ export function createSimEngine(host) {
   return { buildIdeas, ppgFor, posture, teamName };
   })();
 
-  return { ppSimulateSeason, ppTeamOdds, sbOptimalLineupTotal, sbProjectionFor, sbMatchupWinPct, sbStartablePlayers, ppMatchupPoints, ppSimulateFutureYear, ppPickValueFuture, ppPicksOwnedBy, ppValueForPlayerId, deskRebuildingSet, PP_FORECAST_YEARS_OUT, ppMedianSeed, sbCustomScoreFor, SB_SLOT_ELIGIBLE, deskProps, fetchWeekProjections, getSeasonProjections, sleeperGetWeekMatchups,
+  return { ppSimulateSeason, ppTeamOdds, sbOptimalLineupTotal, sbProjectionFor, sbMatchupWinPct, sbBestBallSimulate, sbStartablePlayers, ppMatchupPoints, ppSimulateFutureYear, ppPickValueFuture, ppPicksOwnedBy, ppValueForPlayerId, deskRebuildingSet, PP_FORECAST_YEARS_OUT, ppMedianSeed, sbCustomScoreFor, SB_SLOT_ELIGIBLE, deskProps, fetchWeekProjections, getSeasonProjections, sleeperGetWeekMatchups,
     initTradeIdeas: __initTradeIdeas };
 }
