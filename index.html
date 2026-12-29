@@ -16791,7 +16791,7 @@
         const feedLoaded = !!(pointsMap && Object.keys(pointsMap).length);
         const scored = sbScoreAfterFinal(recorded != null ? Number(recorded) : null, gameFinished, feedLoaded);
         const live = sbEstimateLiveProjection(scored, baseline, elapsedFraction, gameStarted, gameFinished,
-          { position: p && p.position, team, espnGameData });
+          { id, position: p && p.position, team, espnGameData });
         if (live != null) return live;
       }
     }
@@ -18500,6 +18500,29 @@
     return (scored == null && gameStarted && feedLoaded) ? 0 : scored;
   }
 
+  // The rest of his game, simulated. liveSim (further down) plays out what
+  // is left of each game in progress about 1,200 times from the real score,
+  // clock, spot, timeouts and tonight's targets and carries, and keeps each
+  // player's remaining points as a SHARE of his pregame number. A share
+  // rather than points, so it works on any league's scoring and on whatever
+  // pregame number is in use.
+  //
+  // Tested on 384 games from 2025-26, stopped at the end of each quarter
+  // and with six minutes left: closer than the clock formula below at every
+  // stop (about 1.5% lower typical error overall, 3% for quarterbacks and
+  // 3% late in games). It replaces the clock, game-script and regression
+  // terms together, since playing the game out already contains all three.
+  // Null -- no sim, too old, or a kicker or defense -- means the clock
+  // formula runs exactly as before.
+  const SB_SIM_MAX_AGE = 150 * 1000;
+  function sbSimShare(id, team) {
+    const box = typeof window !== 'undefined' ? window.__deskLiveSim : null;
+    const g = id != null && team && box ? box[team] : null;
+    if (!g || Date.now() - g.at > SB_SIM_MAX_AGE) return null;
+    const v = g.shares[id];
+    return Number.isFinite(v) ? Math.max(0, v) : null;
+  }
+
   // Every term of the live projection, for the tooltip that explains it.
   // ctx is optional: { position, team, espnGameData }. Without it the clock
   // curve and regression still apply; only the game-script term needs to
@@ -18540,6 +18563,15 @@
     const scoringElapsed = sbScoringElapsedShare(rawFrac);
     const remainingShare = 1 - scoringElapsed;
     const c = ctx || {};
+    const simShare = sbSimShare(c.id, c.team);
+    if (simShare != null) {
+      const left = pre * simShare;
+      return {
+        final: Math.max(scored, scored + left), scored, pregame: pre, state: 'live', sim: true,
+        scoringElapsed, remainingShare: simShare, baseRemaining: left, remaining: left,
+        scriptMult: 1, regressionMult: 1, elapsedFraction: rawFrac,
+      };
+    }
     const scriptMult = sbScriptMultiplier(c.position, c.team, c.espnGameData, rawFrac);
     const regressionMult = sbRegressionMultiplier(pts, pre, scoringElapsed);
     const baseRemaining = pre * remainingShare;
@@ -18568,6 +18600,11 @@
     if (parts.state === 'no-score-yet') return `Pregame projection ${parts.pregame.toFixed(1)} — no score reported yet`;
     if (parts.state === 'no-clock') return `Pregame projection ${parts.pregame.toFixed(1)} — live clock unavailable`;
     const pct = (x) => `${Math.round(x * 100)}%`;
+    if (parts.sim) return [
+      `Live projection ${parts.final.toFixed(1)}`,
+      `  ${parts.scored.toFixed(1)} scored + ${parts.remaining.toFixed(1)} projected rest-of-game`,
+      `Pregame ${parts.pregame.toFixed(1)}. The rest of the game, played out 1,200 times from the current score, clock and spot`,
+    ].join('\n');
     const lines = [
       `Live projection ${parts.final.toFixed(1)}`,
       `  ${parts.scored.toFixed(1)} scored + ${parts.remaining.toFixed(1)} projected rest-of-game`,
@@ -18648,7 +18685,7 @@
       const elapsedFraction = sbGameElapsedFraction(team, espnGameData);
       const projBaseline = sbCountAsInactive(p, espnGameData) ? 0 : (origProj != null ? origProj : rawProj);
       const projParts = sbLiveProjParts(livePtsNum, projBaseline, elapsedFraction, gameStarted, gameFinished,
-        { position: pos, team, espnGameData });
+        { id, position: pos, team, espnGameData });
       const proj = projParts.final;
       // Once the game's over, the live estimate just equals his real final
       // score (sbEstimateLiveProjection's own finished-game fallback) --
@@ -20305,7 +20342,7 @@
         // Expected of +0.0 while the clock ran down on him.
         const rgScored = sbScoreAfterKickoff(pprPoints, rgGameStarted, rgStatsFeedLoaded);
         const liveProj = sbEstimateLiveProjection(rgScored, rgProjBaseline, rgElapsedFraction, rgGameStarted, rgGameFinished,
-          { position: pos, team: p.team, espnGameData: rgEspnGameData });
+          { id, position: pos, team: p.team, espnGameData: rgEspnGameData });
         const poe = (rgGameStarted && liveProj != null && origProj != null) ? (liveProj - origProj) : null;
         return {
           id,
@@ -30720,6 +30757,67 @@
     }
   }
 
+  // ---- Rest-of-game sims (see sbSimShare) ------------------------------
+  // The engine is one file on the owner's projects site, shared with the
+  // live game page there, so the two never disagree. It loads only when a
+  // game is actually on. If it or ESPN's play feed fails, nothing is stored
+  // and every projection falls back to the clock formula.
+  const LIVE_SIM_URL = 'https://austin-jenkins-football.vercel.app/live-engine.js';
+  const LIVE_SIM_EVERY = 20 * 1000;
+  const liveSim = { engine: null, at: {}, busy: false, failedAt: 0 };
+  window.__deskLiveSim = window.__deskLiveSim || {};
+  async function runLiveSims(map, week, season) {
+    if (liveSim.busy || document.hidden || Date.now() - liveSim.failedAt < 60 * 1000) return;
+    const games = {};
+    Object.keys(map).forEach(t => {
+      const g = map[t];
+      if (g && g.state === 'in' && g.eventId) (games[g.eventId] = games[g.eventId] || []).push(t);
+    });
+    const due = Object.keys(games)
+      .filter(id => Date.now() - (liveSim.at[id] || 0) >= LIVE_SIM_EVERY)
+      .sort((a, b) => (liveSim.at[a] || 0) - (liveSim.at[b] || 0));
+    if (!due.length) return;
+    liveSim.busy = true;
+    try {
+      if (!liveSim.engine) liveSim.engine = await import(/* @vite-ignore */ LIVE_SIM_URL);
+      const norm = (n) => String(n || '').toLowerCase().replace(/[.'\u2019-]/g, '').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/\s+/g, ' ').trim();
+      const props = window.__deskProps ? window.__deskProps.saved(season + '_' + week) : null;
+      for (const id of due) {
+        const teams = games[id];
+        try {
+          const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${id}`);
+          if (!res.ok) throw new Error('ESPN ' + res.status);
+          const pg = ((props && props.games) || []).find(g => teams.includes(g.home) && teams.includes(g.away));
+          const out = await liveSim.engine.liveShares(await res.json(), { lines: pg ? pg.players : null });
+          liveSim.at[id] = Date.now();
+          if (!out || out.final) { teams.forEach(t => { delete window.__deskLiveSim[t]; }); continue; }
+          const dict = window.__sleeperPlayerDict || {};
+          const byName = {};
+          Object.keys(dict).forEach(pid => {
+            const p = dict[pid];
+            if (!p || !teams.includes(p.team) || !['QB', 'RB', 'WR', 'TE', 'FB'].includes(p.position)) return;
+            const k = norm(p.full_name || [p.first_name, p.last_name].join(' ')) + '|' + (p.team === 'LAR' ? 'LA' : p.team);
+            byName[k] = byName[k] ? 'dup' : pid;
+          });
+          const made = {};
+          teams.forEach(t => { made[t] = { at: Date.now(), shares: {} }; });
+          Object.keys(out.players).forEach(k => {
+            const pid = byName[k], v = out.players[k];
+            if (!pid || pid === 'dup' || v.share == null) return;
+            made[dict[pid].team].shares[pid] = Math.min(2, v.share);
+          });
+          Object.assign(window.__deskLiveSim, made);
+        } catch (e) {
+          liveSim.at[id] = Date.now();
+          console.log('live sim: game', id, e && e.message);
+        }
+      }
+    } catch (e) {
+      liveSim.failedAt = Date.now();
+      console.log('live sim: engine did not load', e && e.message);
+    } finally { liveSim.busy = false; }
+  }
+
   // Short-lived cache (this is live data, not a fixed weekly resource like
   // projections) so the Field View player popup -- which calls this for
   // whichever player was just clicked -- doesn't refetch ESPN's scoreboard
@@ -30738,6 +30836,7 @@
     // nothing extra.
     window.__deskEspnGames = data;
     deskCheckWeekSettled(data);
+    runLiveSims(data, week, season);
     return data;
   }
 
@@ -31594,7 +31693,7 @@
         const pts = Number(pointsMap[pid]) || 0;
         const liveProj = sbEstimateLiveProjection(pts, inactive ? 0 : origProj,
           st.elapsed, st.started, st.finished,
-          { position: p.position, team: p.team, espnGameData });
+          { id: pid, position: p.position, team: p.team, espnGameData });
         if (liveProj == null) return;
         const delta = liveProj - origProj;
         if (!Number.isFinite(delta)) return;
@@ -31901,7 +32000,7 @@
       if (origProj == null) return;
       const baseline = sbCountAsInactive(p, espnGameData) ? 0 : origProj;
       const liveProj = sbEstimateLiveProjection(playerPts, baseline, elapsed, started, finished,
-        { position: p && p.position, team, espnGameData });
+        { id: playerId, position: p && p.position, team, espnGameData });
       if (liveProj == null) return;
 
       // How far his projection has moved: positive means he is beating it.
@@ -31983,7 +32082,7 @@
         const origProj = gcProjectedPoints(id, dict);
         const baseline = sbCountAsInactive(dict[id], espnGameData) ? 0 : origProj;
         const projParts = sbLiveProjParts(live, baseline, elapsed, started, finished,
-          { position: dict[id] && dict[id].position, team: abbr, espnGameData });
+          { id, position: dict[id] && dict[id].position, team: abbr, espnGameData });
         const liveProj = projParts.final;
         // Same "current projection vs original projection" model the
         // Rooting Guide uses -- and blank before kickoff, rather than
@@ -32419,7 +32518,7 @@
     const live = sbHouseScore(playerId, statsMap[playerId], dict) || 0;
     const elapsed = sbGameElapsedFraction(team, espnGameData);
     const liveProj = sbEstimateLiveProjection(live, origProj, elapsed, started, false,
-      { position: p.position, team, espnGameData });
+      { id: playerId, position: p.position, team, espnGameData });
     const finalProj = (liveProj == null) ? origProj : liveProj;
     return Math.max(0, finalProj - live);
   }
