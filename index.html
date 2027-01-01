@@ -7584,6 +7584,7 @@
     </div>
     <div class="sh-toolbar">
       <label class="sh-field"><span>Within</span><select id="ccMargin"><option value="1">1 pt</option><option value="2">2 pts</option><option value="3" selected>3 pts</option><option value="5">5 pts</option></select></label>
+      <label class="wr-mine" title="Leave out leagues where you are out of the playoffs (or no longer playing for money)"><input type="checkbox" id="ccAlive"> Only leagues still alive</label>
       <button type="button" class="cc-refresh" id="ccRefresh">Refresh</button>
       <button type="button" class="cc-refresh" id="ccProps" title="Pulls new lines only if the stored ones are over 20 hours old">Refresh Vegas lines</button>
       <span class="cc-status" id="ccStatus"></span>
@@ -22877,7 +22878,8 @@
     };
     window.deskTitlePayout = (leagueId) => {
       const v = deskRawTitle(leagueId);
-      return v == null || v === 0 ? (deskDefaultPayout(leagueId, 1) != null ? deskDefaultPayout(leagueId, 1) : v) : v;
+      // A typed 0 is a real payout (no money for that place), not "unset".
+      return v == null ? deskDefaultPayout(leagueId, 1) : v;
     };
     // 2nd and 3rd place, beside the title payout above (which stays the
     // 1st-place number everything already reads).
@@ -22895,7 +22897,7 @@
       'fantasy football anonymous': [50, 400, 150, 50], 'flames in football': [50, 400, 150, 50],
       'grandpa phil': [50, 400, 150, 50], 'ottoman': [75, 675, 150, 75],
       'pure potential invitational 2': [50, 400, 100, 50], 'purple people': [100, 550, 250, 100],
-      'statchasers bestball & chill 5.0 [dynasty bb] $35': [35, 190, 80, 30],
+      'statchasers bestball & chill 5.0 [dynasty bb] $35': [35, 190, 80, 0],
       'studs and duds': [50, 400, 150, 50], 'sunday crew': [50, 400, 150, 50],
       "the doctor's": [25, 200, 75, 25], 'turkey bowl': [50, 400, 150, 50],
     };
@@ -22912,12 +22914,21 @@
         const b = rd(DESK_BUYIN_KEY);
         if (!Number(b[leagueId])) { b[leagueId] = row[0]; localStorage.setItem(DESK_BUYIN_KEY, JSON.stringify(b)); }
         const t = rd('deskTitlePayout_v1');
-        if (!t[leagueId]) { t[leagueId] = row[1]; localStorage.setItem('deskTitlePayout_v1', JSON.stringify(t)); }
+        if (t[leagueId] == null) { t[leagueId] = row[1]; localStorage.setItem('deskTitlePayout_v1', JSON.stringify(t)); }
         const pl = rd(DESK_PLACE_KEY); const pr = pl[leagueId] || {};
-        if (!pr[2] || !pr[3]) {
-          if (!pr[2]) pr[2] = row[2]; if (!pr[3]) pr[3] = row[3]; pl[leagueId] = pr;
-          localStorage.setItem(DESK_PLACE_KEY, JSON.stringify(pl));
-        }
+        // Empty only: a 0 the owner typed stays 0. The old check used
+        // "falsy", which re-seeded a typed 0 straight back to the table
+        // value on the next read.
+        // One-time: a place the table now says pays nothing was seeded
+        // with a real amount before, so put that one back to 0 once.
+        const fix = rd('deskOwnerSeedFix_v2');
+        [2, 3].forEach(k => {
+          if (pr[k] == null || pr[k] === '') pr[k] = row[k];
+          else if (row[k] === 0 && !fix[leagueId]) pr[k] = 0;
+        });
+        if (!fix[leagueId]) { fix[leagueId] = 1; localStorage.setItem('deskOwnerSeedFix_v2', JSON.stringify(fix)); }
+        pl[leagueId] = pr;
+        localStorage.setItem(DESK_PLACE_KEY, JSON.stringify(pl));
       } catch (x) {}
     };
     window.deskBuyin = (leagueId) => {
@@ -22934,7 +22945,7 @@
       let v = null;
       deskSeedOwner(leagueId);
       try { const x = (JSON.parse(localStorage.getItem(DESK_PLACE_KEY) || '{}')[leagueId] || {})[place]; v = x == null || x === '' ? null : Number(x); } catch (e) {}
-      return v == null || v === 0 ? (deskDefaultPayout(leagueId, place) != null ? deskDefaultPayout(leagueId, place) : v) : v;
+      return v == null ? deskDefaultPayout(leagueId, place) : v;
     };
     window.deskSetPlacePayout = (leagueId, place, value) => {
       if (Number(place) === 1) return window.deskSetTitlePayout(leagueId, value);
@@ -29186,7 +29197,41 @@
   }
   window.ppFreshSettingsOf = ppFreshSettingsOf;
 
+  // Rounds of the winners bracket still to play after this week: 0 means
+  // this is the championship (and third-place) week.
+  function deskPlayoffRoundsLeft(e) {
+    if (!e || !e.league) return null;
+    const S = e.league.settings || {}, start = Number(S.playoff_week_start) || 15;
+    const wk = Number(e.week) || 0;
+    if (wk < start) return null;
+    const nTeams = Math.min((e.allRosters || []).length || 12, Number(S.playoff_teams) || 6);
+    const rounds = Math.max(1, Math.ceil(Math.log2(nTeams)));
+    const type = Number(S.playoff_round_type) || 0, offs = wk - start;
+    const round = type === 2 ? Math.floor(offs / 2) + 1 : type === 1 ? Math.min(offs + 1, rounds) : offs + 1;
+    return rounds - round;
+  }
+  window.deskPlayoffRoundsLeft = deskPlayoffRoundsLeft;
+  // Championship week: the season is one game, so the title odds ARE that
+  // game's live win chance -- the same number the Slate shows. The season
+  // model prices it off projections alone and drifts from the Slate once
+  // points are on the board (2.07 titles here against 2.22 there).
+  function ppTitleWeekOverride(entry, rosterId, out) {
+    try {
+      if (!out || deskPlayoffRoundsLeft(entry) !== 0) return out;
+      if (!entry.roster || entry.roster.roster_id !== rosterId || !entry.myMatchup || !entry.oppMatchup) return out;
+      const p = sbMatchupWinPct(entry.myMatchup, entry.oppMatchup, entry.league, null, window.__gcEspnGameData, Number(entry.week));
+      if (p == null || !Number.isFinite(p)) return out;
+      const w = Math.max(0, Math.min(1, p / 100));
+      if ((out.reachFinal || 0) >= 0.99) { out.reachFinal = 1; out.title = w; out.third = 0; }
+      else if ((out.third || 0) > 0) { out.third = w; out.title = 0; out.reachFinal = 0; }
+    } catch (x) {}
+    return out;
+  }
   function ppTeamOdds(entry, rosterId) {
+    const out = ppTeamOddsSim(entry, rosterId);
+    return ppTitleWeekOverride(entry, rosterId, out);
+  }
+  function ppTeamOddsSim(entry, rosterId) {
     if (!entry || !entry.league || rosterId == null) return null;
     const model = window.__ppPickModel[entry.league.league_id];
     const cur = model && model.current;
@@ -32409,28 +32454,50 @@
   // comes out against, which is the answer both times. Set SB_MONEY_TILT
   // to 1 for pure money or 0 for pure league count.
   const SB_MONEY_TILT = 0.5;
+  // What each league is worth this week, in dollars riding on your game:
+  // expected winnings if you win it minus if you lose it (deskMoneyStake),
+  // off the payouts in Settings -- which are the buy-in's 8-3-1 unless
+  // they were typed in, so a league whose pot carries over (Empire, Purple
+  // People) counts for what it actually pays. A title game is 1st minus
+  // 2nd, a third-place game is 3rd, a consolation game is nothing.
+  //
+  // The weight is that figure over the average across ALL your live
+  // leagues, fixed for the week. It used to be renormalised over just the
+  // leagues one player is in, which gave every one-league player a weight
+  // of exactly 1 whatever the league paid: a man alone in Empire counted
+  // the same as a man alone in Ottoman.
+  const sbWeightCache = { at: 0, map: null };
+  function sbLeagueDollars(entry) {
+    const lid = entry.league.league_id;
+    const ms = window.deskMoneyStake ? window.deskMoneyStake(lid) : null;
+    if (ms && Number.isFinite(ms.stake)) return Math.max(0, ms.stake);
+    const p1 = window.deskPlacePayout ? Number(window.deskPlacePayout(lid, 1)) : NaN;
+    if (Number.isFinite(p1) && p1 > 0) return p1;
+    const b = window.deskBuyin ? Number(window.deskBuyin(lid)) : NaN;
+    return Number.isFinite(b) && b > 0 ? b * 8 : null;
+  }
   function sbLeagueWeights(names) {
-    const n = names.length;
-    if (!n) return {};
-    const dollars = {};
-    let pool = 0;
-    names.forEach(name => {
-      const entry = Object.values(window.sleeperLeagueData || {})
-        .find(e => e && e.league && e.league.name === name);
-      const net = (entry && window.rbGetNet)
-        ? Math.abs(window.rbGetNet(entry.league.league_id, entry.league.season) || 0) : 0;
-      dollars[name] = net;
-      pool += net;
-    });
+    if (!names || !names.length) return {};
+    if (!sbWeightCache.map || Date.now() - sbWeightCache.at > 10000) {
+      const dollars = {};
+      Object.values(window.sleeperLeagueData || {}).forEach(e => {
+        if (!e || !e.league || !e.roster) return;
+        let d = null;
+        try { d = sbLeagueDollars(e); } catch (x) {}
+        dollars[e.league.name] = d;
+      });
+      const known = Object.values(dollars).filter(v => v != null);
+      const live = known.filter(v => v > 0);
+      const mean = live.length ? live.reduce((a, b) => a + b, 0) / live.length : 0;
+      sbWeightCache.map = { dollars, mean };
+      sbWeightCache.at = Date.now();
+    }
+    const { dollars, mean } = sbWeightCache.map;
     const out = {};
     names.forEach(name => {
-      // No buy-ins entered anywhere means there is no money opinion to
-      // blend in, so every league counts the same -- which is the honest
-      // reading of "you told me nothing about the money".
-      const moneyShare = pool > 0 ? dollars[name] / pool : 1 / n;
-      // Weights average exactly 1, so a portfolio with equal buy-ins
-      // leaves every number below exactly where it would have been.
-      out[name] = n * ((1 - SB_MONEY_TILT) / n + SB_MONEY_TILT * moneyShare);
+      const d = dollars[name];
+      // No money entered anywhere: every league counts the same.
+      out[name] = !(mean > 0) ? 1 : d == null ? 1 : d / mean;
     });
     return out;
   }
@@ -32962,7 +33029,17 @@
     const round = type === 2 ? Math.floor(offs / 2) + 1 : type === 1 ? Math.min(offs + 1, rounds) : offs + 1;
     const left = rounds - round; // rounds after this one
     if (left < 0) return null;
-    if (left === 0) return { win: p1, loss: p2, stake: p1 - p2 };
+    if (left === 0) {
+      // Championship week: the title game is 1st against 2nd, the
+      // third-place game is 3rd against nothing, anything else pays 0.
+      const me0 = e.roster.roster_id;
+      const fin = cur && cur.finalProb ? cur.finalProb[me0] : null, thr = cur && cur.thirdProb ? cur.thirdProb[me0] : null;
+      if (fin != null && fin < 0.99) {
+        if (thr != null && thr > 0) return { win: p3, loss: 0, stake: p3 };
+        return { win: 0, loss: 0, stake: 0 };
+      }
+      return { win: p1, loss: p2, stake: p1 - p2 };
+    }
     // Later rounds as coin flips weighted by the model where it has a view.
     const me = e.roster.roster_id;
     const T = cur && cur.titleProb ? cur.titleProb[me] : null, F = cur && cur.finalProb ? cur.finalProb[me] : null;
@@ -33284,7 +33361,12 @@
         const live = sbEffectivePoints(playerId, pp, null, e.league, espnGameData, week);
         rem = Math.max(0, (Number(live) || 0) - (Number(pp[playerId]) || 0));
       } catch (err) { rem = 0; }
-      const step = Math.max(SB_LEVERAGE_STEP, rem);
+      // One fixed step for everyone. Stepping over each player's own points
+      // left priced two men in the same matchup differently per point --
+      // the one with more to score read lower on a curved win chance --
+      // which is not a difference in how much you care about him.
+      void rem;
+      const step = SB_LEVERAGE_STEP;
       const lev = sbSwingFor(state, step, onMySide) / step * (stake != null ? stake : 1);
       leagues.push({
         name: e.league.name,
@@ -42165,6 +42247,26 @@
         }
         (buckets[slot] = buckets[slot] || []).push(id);
       });
+      // A Questionable (or Doubtful) starter whose game has not started may
+      // not play, so the question is who comes in if he sits: the two
+      // best bench players for his spot go into his slot's question
+      // whatever the margin, marked Next up.
+      const nextUp = new Set();
+      [...base.ids].forEach(q => {
+        const st = dict[q] && dict[q].injury_status;
+        if (!st || !/^(Questionable|Doubtful)$/i.test(st) || locked(q)) return;
+        const slot = base.slotOf[q];
+        let without = pool.filter(x => x !== q);
+        for (let k = 0; k < 2; k++) {
+          const alt = bestLineup(without, slots, pos, x => P[x]);
+          const inn = [...alt.ids].find(x => !base.ids.has(x) && !locked(x) && P[x] > 0);
+          if (!inn) break;
+          nextUp.add(inn);
+          (buckets[slot] = buckets[slot] || []).push(inn);
+          without = without.filter(x => x !== inn);
+        }
+        if (nextUp.size) (buckets[slot] = buckets[slot] || []).push(q);
+      });
       Object.keys(buckets).forEach(slot => {
         const ps = [...new Set(buckets[slot].map(id => pos[id]))];
         if (ps.length === 1 && slot !== ps[0] && ELIG[ps[0]]) {
@@ -42198,7 +42300,7 @@
               id, name: nameOf(p), pos: p.position, team: p.team, inj: p.injury_status || null,
               proj: r1(P[id]), sleeper: r1(SL[id]), vegas: VG[id] != null ? r1(VG[id]) : null,
               props: props && props[id] ? props[id] : null, lo: r1(Math.max(0, P[id] * (1 - 0.84 * k2))), hi: r1(P[id] * (1 + 0.84 * k2)),
-              pick: base.ids.has(id), inLineup: declared.has(id), g,
+              pick: base.ids.has(id), inLineup: declared.has(id), g, nextUp: nextUp.has(id),
               implied: g ? impliedTotal(g, p.team) : null,
             };
           }),
@@ -42263,6 +42365,7 @@
       const wx = !g ? '' : g.indoor ? 'Dome' : g.weather ? [g.weather.summary, g.weather.tempF != null ? g.weather.tempF + '°' : null].filter(Boolean).join(' ') : '';
       const tags = (row.pick ? '<span class="cc-tag cc-tag-pick">Best</span>' : '')
         + (row.inLineup ? '<span class="cc-tag cc-tag-in">In lineup</span>' : '')
+        + (row.nextUp ? '<span class="cc-tag" title="Next best for this spot if the questionable starter sits">Next up</span>' : '')
         + (row.inj ? `<span class="cc-tag cc-tag-inj">${esc(row.inj)}</span>` : '');
       return `<tr class="${row.pick ? 'cc-pick' : ''}">
         <td class="cc-name"><a data-cc-player="${esc(row.id)}" data-name="${esc(row.name)}" data-team="${esc(row.team || '')}" data-pos="${esc(row.pos || '')}">${esc(row.name)}</a> <span class="cc-dim">${esc(row.pos || '')} ${esc(row.team || '')}</span>${tags}</td>
@@ -42336,7 +42439,16 @@
       // Slate stay off here too.
       let tank = new Set();
       try { tank = new Set(JSON.parse(localStorage.getItem('dynastyToolScoreboardTankList') || '[]')); } catch (e) {}
-      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster && !tank.has(e.league.name));
+      const aliveOnly = !!(document.getElementById('ccAlive') || {}).checked;
+      // Still alive: before the playoffs, any chance to make them; once
+      // they start, still able to finish in the money (title or third).
+      const alive = (e) => {
+        const o = window.ppTeamOdds ? window.ppTeamOdds(e, e.roster.roster_id) : null;
+        if (!o) return true;
+        if (window.deskPlayoffRoundsLeft && window.deskPlayoffRoundsLeft(e) != null) return (o.title || 0) > 0 || (o.third || 0) > 0;
+        return (o.playoff || 0) > 0;
+      };
+      const entries = Object.values(window.sleeperLeagueData || {}).filter(e => e && e.league && e.roster && !tank.has(e.league.name) && (!aliveOnly || alive(e)));
       if (!entries.length) { draw([], null); statusEl.textContent = ''; return; }
       statusEl.textContent = 'Loading…';
       try {
@@ -42747,6 +42859,11 @@
     });
     marginSel.addEventListener('change', refresh);
     document.getElementById('ccRefresh').addEventListener('click', refresh);
+    const aliveBox = document.getElementById('ccAlive');
+    if (aliveBox) {
+      try { aliveBox.checked = localStorage.getItem('deskCcAliveOnly') === '1'; } catch (e) {}
+      aliveBox.addEventListener('change', () => { try { localStorage.setItem('deskCcAliveOnly', aliveBox.checked ? '1' : '0'); } catch (e) {} refresh(); });
+    }
     document.addEventListener('desk:view', (e) => { if (e.detail === 'decisions') refresh(); });
   })();
 
@@ -44383,7 +44500,7 @@
       const m = (window.__ppPickModel || {})[entry.league.league_id], cur = m && m.current;
       const me = entry.roster && entry.roster.roster_id;
       const start = (entry.league.settings && entry.league.settings.playoff_week_start) || 15;
-      const out = { name: entry.league.name, playoffs: Number(entry.week) >= start };
+      const out = { name: entry.league.name, lid: entry.league.league_id, playoffs: Number(entry.week) >= start };
       if (out.playoffs) {
         const t = cur && cur.titleProb ? cur.titleProb[me] : null;
         const pw = winPct > 0 ? winPct / 100 : null;
@@ -44414,7 +44531,13 @@
       }).filter(Boolean);
       const best = (k) => rows.filter(r => r[k] != null && r[k] > 0.005).sort((a, b) => b[k] - a[k]);
       const inPlayoffs = rows.length && rows.filter(r => r.playoffs).length >= rows.length / 2;
-      const picks = inPlayoffs
+      // Championship week: every title game is its own win chance and the
+      // swing is trivially the whole title, so there is nothing to show.
+      const titleWeek = inPlayoffs && rows.filter(r => r.playoffs).every(r => {
+        const e = (window.sleeperLeagueData || {})[r.lid];
+        return e && window.deskPlayoffRoundsLeft && window.deskPlayoffRoundsLeft(e) === 0;
+      });
+      const picks = titleWeek ? [] : inPlayoffs
         ? best('title').slice(0, 2).map((r, i) => [r, 'title', i ? 'NEXT BIGGEST TITLE SWING' : 'BIGGEST TITLE SWING'])
         : [[best('playoff')[0], 'playoff', 'BIGGEST PLAYOFF SWING'], [best('bye')[0], 'bye', 'BIGGEST BYE SWING']];
       ['sbStatSwingA', 'sbStatSwingB'].forEach((id, i) => {
